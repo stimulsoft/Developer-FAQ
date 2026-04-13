@@ -1,0 +1,29 @@
+title: Stimulsoft Reports — Developer FAQ
+description: Frequently asked questions for developers working with Stimulsoft Reports across all platforms.
+baseurl: "/Developer-FAQ"
+url: "https://stimulsoft.github.io"
+sidebar_title: Developer FAQ
+exclude_from_menu: []
+
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+
+relative_links:
+  enabled: true
+  collections: false
+
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+      render_with_liquid: false
+
+exclude:
+  - scripts/
+  - "*.py"
+  - README.md
+  - ARCHITECTURE.md
+  - Gemfile
+  - Gemfile.lock
