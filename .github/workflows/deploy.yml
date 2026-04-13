@@ -36,7 +36,6 @@ jobs:
         uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
-          bundler-cache: true
 
       - name: Install Jekyll
         run: gem install jekyll jekyll-relative-links jekyll-optional-front-matter
