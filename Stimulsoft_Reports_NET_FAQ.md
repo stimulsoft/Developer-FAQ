@@ -1,4 +1,4 @@
-# Stimulsoft Reports.NET — FAQ
+# Stimulsoft Reports.NET FAQ
 
 Quick answers for developers integrating Stimulsoft Reports.NET into WinForms applications.
 

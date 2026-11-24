@@ -1,9 +1,12 @@
-title: Stimulsoft Reports — Developer FAQ
+title: "Stimulsoft Reports Developer FAQ"
 description: Frequently asked questions for developers working with Stimulsoft Reports across all platforms.
 baseurl: "/Developer-FAQ"
-url: "https://stimulsoft.github.io"
+url: "https://docs.stimulsoft.com"
 sidebar_title: Developer FAQ
 exclude_from_menu: []
+product_name: "Stimulsoft Reports and Dashboards"
+product_url: "https://www.stimulsoft.com/en/products/reports"
+designer_url: "https://designer.stimulsoft.com/"
 
 plugins:
   - jekyll-relative-links

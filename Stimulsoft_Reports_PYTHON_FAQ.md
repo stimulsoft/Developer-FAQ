@@ -1,4 +1,4 @@
-# Stimulsoft Reports.PYTHON — FAQ
+# Stimulsoft Reports.PYTHON FAQ
 
 Quick answers for developers integrating Stimulsoft Reports into Python applications using Flask, Django, or Tornado.
 

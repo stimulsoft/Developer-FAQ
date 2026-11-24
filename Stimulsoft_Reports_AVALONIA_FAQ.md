@@ -1,4 +1,4 @@
-# Stimulsoft Reports.AVALONIA — FAQ
+# Stimulsoft Reports.AVALONIA FAQ
 
 Quick answers for developers integrating Stimulsoft Reports into Avalonia UI desktop applications.
 

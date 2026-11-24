@@ -1,4 +1,4 @@
-# Stimulsoft Reports.WEB — FAQ
+# Stimulsoft Reports.WEB FAQ
 
 Quick answers for developers integrating Stimulsoft Reports.WEB into ASP.NET Web Forms applications.
 

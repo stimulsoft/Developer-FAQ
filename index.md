@@ -1,4 +1,4 @@
-# Stimulsoft Reports — Developer FAQ
+# Stimulsoft Reports Developer FAQ
 
 - [Stimulsoft Reports.NET](Stimulsoft_Reports_NET_FAQ.md)
 - [Stimulsoft Reports.WPF](Stimulsoft_Reports_WPF_FAQ.md)

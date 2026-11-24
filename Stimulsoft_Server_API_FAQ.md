@@ -1,4 +1,4 @@
-# Stimulsoft Server API — FAQ
+# Stimulsoft Server API FAQ
 
 Quick answers for developers integrating with Stimulsoft BI Server using the .NET Connect API and REST API.
 
