@@ -25,69 +25,85 @@ Installation requires two parts — server-side NuGet package and client-side np
 
 **Server side (ASP.NET) — NuGet:**
 ```powershell
-Install-Package Stimulsoft.Reports.React.NetCore
+Install-Package Stimulsoft.Reports.React
 ```
 
 **.NET CLI:**
 ```bash
-dotnet add package Stimulsoft.Reports.React.NetCore
+dotnet add package Stimulsoft.Reports.React
 ```
 
 **Client side (React) — npm:**
 ```bash
-npm install stimulsoft-viewer-react
+npm install stimulsoft-viewer-react@latest
 ```
 
-**Supported frameworks:** .NET Framework 4.7.2, .NET 6.0, .NET 8.0 (server side); React 18+ (client side).
+**Server targets:** .NET Framework 4.6.2 and 4.7.2 for classic ASP.NET MVC, or .NET 6, 8 and 10 for ASP.NET Core. The example uses .NET 10 and React 19. The viewer declares React and react-dom 16.8 or later as peer dependencies. Use matching, supported React and react-dom releases.
 
-**Configure `Startup.cs`:**
+Use matching Stimulsoft NuGet and npm versions. Create an ASP.NET Core project with `dotnet new web -n Server -f net10.0` and install the NuGet package there. Install the npm packages in the client project. Place the client build output (including `index.html`) in `Server/wwwroot` and the report templates in `Server/Reports`, outside the public directory.
+
+**Server/Program.cs**
+
 ```csharp
-public void ConfigureServices(IServiceCollection services)
-{
-    services.AddControllersWithViews();
-}
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddControllers();
+builder.Services.AddMemoryCache();
 
-public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
-{
-    app.UseDefaultFiles();
-    app.UseStaticFiles();
-    app.UseRouting();
-    app.UseCors(builder => builder.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
-
-    app.UseEndpoints(endpoints =>
-    {
-        endpoints.MapControllerRoute(
-            name: "default",
-            pattern: "{controller}/{action=Index}/{id?}");
-    });
-}
+var app = builder.Build();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapControllers();
+app.Run();
 ```
+
+The default example needs only `Server/Reports/MasterDetail.mrt`. Run `dotnet run` from `Server` and open the URL printed by ASP.NET Core. The client uses relative URLs on the same origin. During development, proxy `/Viewer` to ASP.NET Core. If separate origins are necessary, register a named CORS policy with the exact trusted client origin and only the methods and headers required by the viewer. Apply it between routing and endpoint execution. Authenticate users and authorize access to each report independently of CORS.
+
+**Optional separate-origin setup.** For a dedicated viewer API, replace the example origin with the client's exact scheme, host and port. Add this before `builder.Build()`:
+
+```csharp
+builder.Services.AddCors(options => options.AddPolicy("ViewerClient", policy =>
+    policy.WithOrigins("https://localhost:5173")
+          .WithMethods("POST")
+          .WithHeaders("Content-Type")));
+```
+
+Replace the single `app.MapControllers();` line with:
+
+```csharp
+app.UseRouting();
+app.UseCors("ViewerClient");
+app.MapControllers();
+```
+
+In both React examples, change `requestUrl` to the absolute API URL, for example `https://localhost:7150/Viewer/{action}`. The viewer actions below use POST. Keep the same-origin setup if the SPA and API share a host and port.
 
 ---
 
 ## 2. How to activate the license?
 
-Set the license key in the **static constructor** of your server-side controller, so it executes once before any report operations:
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in the ASP.NET Core server’s Program.cs before building the app. Leave the variable unset to run the trial.
 
 ```csharp
-static ViewerController()
-{
-    // Option 1: key string directly in code
-    Stimulsoft.Base.StiLicense.Key = "your-license-key-here";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-    // Option 2: load from a file
-    Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-    // Option 3: load from a stream
-    Stimulsoft.Base.StiLicense.LoadFromStream(stream);
-}
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
+
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
 ## 3. How to show a report in the Viewer?
 
-Use the `<StimulsoftViewer>` component in your React application:
+In a React TypeScript project, save this named export in `src/App.tsx`. In `src/main.tsx`, use `import { App } from "./App";` and render `<App />` with `createRoot`.
 
 ```tsx
 import React from 'react';
@@ -116,8 +132,9 @@ Create an ASP.NET controller with three actions — `InitViewer`, `GetReport`, a
 using Microsoft.AspNetCore.Mvc;
 using Stimulsoft.Report;
 using Stimulsoft.Report.React;
+using Stimulsoft.Report.Web;
 
-[Controller]
+[Route("Viewer/[action]")]
 public class ViewerController : Controller
 {
     [HttpPost]
@@ -164,15 +181,15 @@ Use the `properties` prop to pass custom data from React to the server controlle
 import React, { useState, useMemo } from 'react';
 import { StimulsoftViewer } from 'stimulsoft-viewer-react';
 
-const reports = ['MasterDetail.mrt', 'EditableReport.mrt'];
+const reports = ['master', 'editable'];
 
 export const App: React.FC = () => {
-    const [reportName, setReportName] = useState(reports[0]);
-    const properties = useMemo(() => ({ reportName }), [reportName]);
+    const [reportId, setReportId] = useState(reports[0]);
+    const properties = useMemo(() => ({ reportId }), [reportId]);
 
     return (
         <div>
-            <select onChange={(e) => setReportName(e.target.value)} value={reportName}>
+            <select onChange={(e) => setReportId(e.target.value)} value={reportId}>
                 {reports.map((item) => (
                     <option key={item} value={item}>{item}</option>
                 ))}
@@ -189,34 +206,53 @@ export const App: React.FC = () => {
 };
 ```
 
-**Server-side — read the properties in the controller:**
+**Server-side:** Replace only the `GetReport` action from question 4. Place `MasterDetail.mrt` and `EditableReport.mrt` in `Server/Reports`. Use trusted, self-contained templates or supply their data sources. The client sends an ID, never a path. Reject unknown IDs before loading a file.
 ```csharp
-using Stimulsoft.Base.Json;
-using Stimulsoft.Base.Json.Linq;
-
 [HttpPost]
-public IActionResult GetReport()
+public async Task<IActionResult> GetReport()
 {
-    var reportName = "MasterDetail.mrt";
-    var httpContext = new Stimulsoft.System.Web.HttpContext(this.HttpContext);
-    var properties = httpContext.Request.Params["properties"]?.ToString();
-    if (properties != null)
+    string id = "master";
+    if (Request.HasFormContentType)
     {
-        var data = Convert.FromBase64String(properties);
-        var json = Encoding.UTF8.GetString(data);
-        var jsonObject = JsonConvert.DeserializeObject(json) as JToken;
-        reportName = jsonObject["reportName"]?.ToString() ?? reportName;
+        var form = await Request.ReadFormAsync();
+        if (form.TryGetValue("properties", out var values))
+        {
+            if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]) || values[0]!.Length > 4096)
+                return BadRequest();
+            try
+            {
+                var bytes = Convert.FromBase64String(values[0]!);
+                using var json = System.Text.Json.JsonDocument.Parse(bytes);
+                var root = json.RootElement;
+                if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                    return BadRequest();
+                if (root.TryGetProperty("reportId", out var value))
+                {
+                    if (value.ValueKind != System.Text.Json.JsonValueKind.String)
+                        return BadRequest();
+                    id = value.GetString()!;
+                }
+            }
+            catch (FormatException) { return BadRequest(); }
+            catch (System.Text.Json.JsonException) { return BadRequest(); }
+        }
     }
 
-    var report = StiReport.CreateNewReport();
-    var path = StiReactHelper.MapPath(this, $"Reports/{reportName}");
-    report.Load(path);
+    var path = id switch
+    {
+        "master" => "Reports/MasterDetail.mrt",
+        "editable" => "Reports/EditableReport.mrt",
+        _ => null
+    };
+    if (path == null) return BadRequest();
 
+    var report = StiReport.CreateNewReport();
+    report.Load(StiReactHelper.MapPath(this, path));
     return StiReactViewer.GetReportResult(this, report);
 }
 ```
 
-Properties are sent as a Base64-encoded JSON string and decoded on the server.
+The viewer sends Base64-encoded JSON in the properties form field. Base64 provides no validation. The server maps only known IDs to fixed paths. In a multi-user application, check permissions before loading the selected report.
 
 ---
 
@@ -371,19 +407,23 @@ options.Actions.EmailReport = "EmailReport";
 options.Toolbar.ShowSendEmailButton = true;
 ```
 
-**Add the `EmailReport` action:**
+**Add the `EmailReport` action:** Set the four SMTP environment variables on the server. Require authentication, restrict recipients and limit requests before enabling email for users.
 ```csharp
 [HttpPost]
 public IActionResult EmailReport()
 {
+    var names = new[] { "SMTP_FROM", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD" };
+    if (names.Any(name => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name))))
+        return StatusCode(503, "Email is not configured.");
+
     StiEmailOptions options = StiReactViewer.GetEmailOptions(this);
 
     // Fill server-side SMTP settings
-    options.AddressFrom = "admin_address@test.com";
-    options.Host = "smtp.test.com";
+    options.AddressFrom = Environment.GetEnvironmentVariable("SMTP_FROM");
+    options.Host = Environment.GetEnvironmentVariable("SMTP_HOST");
     options.Port = 465;
-    options.UserName = "admin_address@test.com";
-    options.Password = "admin_password";
+    options.UserName = Environment.GetEnvironmentVariable("SMTP_USER");
+    options.Password = Environment.GetEnvironmentVariable("SMTP_PASSWORD");
 
     return StiReactViewer.EmailReportResult(this, options);
 }

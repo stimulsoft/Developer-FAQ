@@ -27,59 +27,61 @@ Installation requires two parts — server-side NuGet package and client-side np
 
 **Server side (ASP.NET) — NuGet:**
 ```powershell
-Install-Package Stimulsoft.Reports.Angular.NetCore
+Install-Package Stimulsoft.Reports.Angular
 ```
 
 **.NET CLI:**
 ```bash
-dotnet add package Stimulsoft.Reports.Angular.NetCore
+dotnet add package Stimulsoft.Reports.Angular
 ```
 
 **Client side (Angular) — npm:**
 ```bash
-npm install stimulsoft-viewer-angular
-npm install stimulsoft-designer-angular
+npm install stimulsoft-viewer-angular@latest
+npm install stimulsoft-designer-angular@latest
 ```
 
-**Supported frameworks:** .NET Framework 4.7.2, .NET 6.0, .NET 8.0 (server side); Angular 19+ (client side).
+**Server targets:** .NET Framework 4.6.2 and 4.7.2 for classic ASP.NET MVC, or .NET 6, 8 and 10 for ASP.NET Core. The example uses .NET 10 and Angular 20. Install a Node.js release supported by the Angular CLI.
 
-**Register the module in `app.module.ts`:**
-```typescript
-import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
-import { StimulsoftDesignerModule } from 'stimulsoft-designer-angular';
+Use matching Stimulsoft NuGet and npm versions. Create an ASP.NET Core project with `dotnet new web -n Server -f net10.0` and install the NuGet package there. Install the npm packages in the client project. Place the client build output (including `index.html`) in `Server/wwwroot` and the report templates in `Server/Reports`, outside the public directory.
 
-@NgModule({
-    imports: [
-        BrowserModule,
-        StimulsoftViewerModule,
-        StimulsoftDesignerModule,
-        BrowserAnimationsModule,
-        FormsModule
-    ],
-    providers: [provideHttpClient(withInterceptorsFromDi())]
-})
-export class AppModule { }
+**Server/Program.cs**
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddControllers();
+builder.Services.AddMemoryCache();
+
+var app = builder.Build();
+app.UseDefaultFiles();
+app.UseStaticFiles();
+app.MapControllers();
+app.Run();
 ```
+
+The default example needs only `Server/Reports/MasterDetail.mrt`. Run `dotnet run` from `Server` and open the URL printed by ASP.NET Core. The client uses relative URLs on the same origin. During development, proxy `/Viewer` and `/api/designer` to ASP.NET Core. If separate origins are necessary, register a named CORS policy with the exact trusted client origin and only the methods and headers required by the viewer. Apply it between routing and endpoint execution. Authenticate users and authorize access to each report independently of CORS.
 
 ---
 
 ## 2. How to activate the license?
 
-Set the license key in the **static constructor** of your server-side controller, so it executes once before any report operations:
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in the ASP.NET Core server’s Program.cs before building the app. Leave the variable unset to run the trial.
 
 ```csharp
-static ViewerController()
-{
-    // Option 1: key string directly in code
-    Stimulsoft.Base.StiLicense.Key = "your-license-key-here";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-    // Option 2: load from a file
-    Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-    // Option 3: load from a stream
-    Stimulsoft.Base.StiLicense.LoadFromStream(stream);
-}
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
+
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
@@ -89,7 +91,7 @@ Add the `<stimulsoft-viewer-angular>` component in your Angular template:
 
 ```html
 <stimulsoft-viewer-angular
-  [requestUrl]="'http://localhost:60801/Viewer/{action}'"
+  [requestUrl]="'/Viewer/{action}'"
   [action]="'InitViewer'"
   [height]="'100vh'"
 ></stimulsoft-viewer-angular>
@@ -100,11 +102,13 @@ The component communicates with the server-side controller via `requestUrl`. The
 **Angular component:**
 ```typescript
 import { Component } from '@angular/core';
+import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
 
 @Component({
     selector: 'app-root',
     templateUrl: './app.component.html',
-    standalone: false
+    standalone: true,
+    imports: [StimulsoftViewerModule]
 })
 export class AppComponent {
     title = 'ClientApp';
@@ -121,8 +125,9 @@ Create an ASP.NET controller with three actions — `InitViewer`, `GetReport`, a
 using Microsoft.AspNetCore.Mvc;
 using Stimulsoft.Report;
 using Stimulsoft.Report.Angular;
+using Stimulsoft.Report.Web;
 
-[Controller]
+[Route("Viewer/[action]")]
 public class ViewerController : Controller
 {
     [HttpPost]
@@ -166,58 +171,87 @@ Use the `[properties]` input to pass custom data from Angular to the server cont
 
 **Angular template:**
 ```html
-<select (change)="updateProps($event.target.value)">
+<select #choice (change)="updateProps(choice.value)">
   <option *ngFor="let item of reports" [value]="item">{{ item }}</option>
 </select>
 
 <stimulsoft-viewer-angular
-  [requestUrl]="'http://localhost:60801/Viewer/{action}'"
+  [requestUrl]="'/Viewer/{action}'"
   [action]="'InitViewer'"
   [height]="'100vh'"
   [properties]="properties"
 ></stimulsoft-viewer-angular>
 ```
 
-**Angular component:**
+**Angular component:** Use the template above as `app.component.html` and the bootstrap code in question 12.
 ```typescript
-export class AppComponent {
-    reports = ['MasterDetail.mrt', 'EditableReport.mrt'];
-    properties = { reportName: this.reports[0] };
+import { Component } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
 
-    updateProps(reportName: string): void {
-        this.properties = { reportName };
+@Component({
+    selector: 'app-root',
+    standalone: true,
+    imports: [CommonModule, StimulsoftViewerModule],
+    templateUrl: './app.component.html'
+})
+export class AppComponent {
+    reports = ['master', 'editable'];
+    properties = { reportId: this.reports[0] };
+
+    updateProps(reportId: string): void {
+        this.properties = { reportId };
     }
 }
 ```
 
-**Server-side — read the properties in the controller:**
+**Server-side:** Replace only the `GetReport` action from question 4. Place `MasterDetail.mrt` and `EditableReport.mrt` in `Server/Reports`. Use trusted, self-contained templates or supply their data sources. The client sends an ID, never a path. Reject unknown IDs before loading a file.
 ```csharp
-using Stimulsoft.Base.Json;
-using Stimulsoft.Base.Json.Linq;
-
 [HttpPost]
-public IActionResult GetReport()
+public async Task<IActionResult> GetReport()
 {
-    var reportName = "MasterDetail.mrt";
-    var httpContext = new Stimulsoft.System.Web.HttpContext(this.HttpContext);
-    var properties = httpContext.Request.Params["properties"]?.ToString();
-    if (properties != null)
+    string id = "master";
+    if (Request.HasFormContentType)
     {
-        var data = Convert.FromBase64String(properties);
-        var json = Encoding.UTF8.GetString(data);
-        var jsonObject = JsonConvert.DeserializeObject(json) as JToken;
-        reportName = jsonObject["reportName"]?.ToString() ?? reportName;
+        var form = await Request.ReadFormAsync();
+        if (form.TryGetValue("properties", out var values))
+        {
+            if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]) || values[0]!.Length > 4096)
+                return BadRequest();
+            try
+            {
+                var bytes = Convert.FromBase64String(values[0]!);
+                using var json = System.Text.Json.JsonDocument.Parse(bytes);
+                var root = json.RootElement;
+                if (root.ValueKind != System.Text.Json.JsonValueKind.Object)
+                    return BadRequest();
+                if (root.TryGetProperty("reportId", out var value))
+                {
+                    if (value.ValueKind != System.Text.Json.JsonValueKind.String)
+                        return BadRequest();
+                    id = value.GetString()!;
+                }
+            }
+            catch (FormatException) { return BadRequest(); }
+            catch (System.Text.Json.JsonException) { return BadRequest(); }
+        }
     }
 
-    var report = StiReport.CreateNewReport();
-    var path = StiAngularHelper.MapPath(this, $"Reports/{reportName}");
-    report.Load(path);
+    var path = id switch
+    {
+        "master" => "Reports/MasterDetail.mrt",
+        "editable" => "Reports/EditableReport.mrt",
+        _ => null
+    };
+    if (path == null) return BadRequest();
 
+    var report = StiReport.CreateNewReport();
+    report.Load(StiAngularHelper.MapPath(this, path));
     return StiAngularViewer.GetReportResult(this, report);
 }
 ```
 
-Properties are sent as a Base64-encoded JSON string and decoded on the server.
+The viewer sends Base64-encoded JSON in the properties form field. Base64 provides no validation. The server maps only known IDs to fixed paths. In a multi-user application, check permissions before loading the selected report.
 
 ---
 
@@ -228,7 +262,7 @@ Bind Angular event handlers to the Viewer component outputs:
 **Angular template:**
 ```html
 <stimulsoft-viewer-angular
-  [requestUrl]="'http://localhost:60801/Viewer/{action}'"
+  [requestUrl]="'/Viewer/{action}'"
   [action]="'InitViewer'"
   [height]="'100vh'"
   (loaded)="loaded()"
@@ -238,6 +272,15 @@ Bind Angular event handlers to the Viewer component outputs:
 
 **Angular component:**
 ```typescript
+import { Component } from '@angular/core';
+import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
+
+@Component({
+    selector: 'app-root',
+    templateUrl: './app.component.html',
+    standalone: true,
+    imports: [StimulsoftViewerModule]
+})
 export class AppComponent {
     loaded(): void {
         console.log('Report loaded');
@@ -268,7 +311,7 @@ Current page {{ viewer.api.currentPage + 1 }}<br />
 
 <stimulsoft-viewer-angular
   #viewer
-  [requestUrl]="'http://localhost:60801/Viewer/{action}'"
+  [requestUrl]="'/Viewer/{action}'"
   [action]="'InitViewer'"
   [height]="'100vh'"
 ></stimulsoft-viewer-angular>
@@ -276,11 +319,17 @@ Current page {{ viewer.api.currentPage + 1 }}<br />
 
 **Angular component:**
 ```typescript
-import { ViewChild } from '@angular/core';
-import { StimulsoftViewerComponent } from 'stimulsoft-viewer-angular';
+import { Component, ViewChild } from '@angular/core';
+import { StimulsoftViewerModule, StimulsoftViewerComponent } from 'stimulsoft-viewer-angular';
 
+@Component({
+    selector: 'app-root',
+    templateUrl: './app.component.html',
+    standalone: true,
+    imports: [StimulsoftViewerModule]
+})
 export class AppComponent {
-    @ViewChild('viewer') viewer: StimulsoftViewerComponent;
+    @ViewChild('viewer') viewer!: StimulsoftViewerComponent;
 }
 ```
 
@@ -325,21 +374,21 @@ The Designer requires both an Angular component and a server-side controller.
 
 **Angular template — switch between Viewer and Designer:**
 ```html
+<button type="button" (click)="showViewer = !showViewer">
+  {{ showViewer ? 'Open designer' : 'Back to viewer' }}
+</button>
 <stimulsoft-viewer-angular
   *ngIf="showViewer"
-  [requestUrl]="'http://localhost:60801/Viewer/{action}'"
+  [requestUrl]="'/Viewer/{action}'"
   [action]="'InitViewer'"
   [height]="'100%'"
-  (design)="showViewer = false"
 ></stimulsoft-viewer-angular>
 
 <stimulsoft-designer-angular
-  #designer
   *ngIf="!showViewer"
-  [requestUrl]="'http://localhost:60801/api/designer'"
+  [requestUrl]="'/api/designer'"
   [height]="'100%'"
   [width]="'100%'"
-  (designerLoaded)="this.designer.designerEl.nativeElement.style.height='100%'"
 >
   Loading designer...
 </stimulsoft-designer-angular>
@@ -347,16 +396,26 @@ The Designer requires both an Angular component and a server-side controller.
 
 **Angular component:**
 ```typescript
-import { Component, ElementRef, ViewChild } from '@angular/core';
+import { Component } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
+import { StimulsoftDesignerModule } from 'stimulsoft-designer-angular';
 
+@Component({
+    selector: 'app-root',
+    standalone: true,
+    imports: [CommonModule, StimulsoftViewerModule, StimulsoftDesignerModule],
+    templateUrl: './app.component.html'
+})
 export class AppComponent {
     showViewer = true;
-    @ViewChild('designer') designer: ElementRef;
 }
 ```
 
 **Server-side designer controller:**
 ```csharp
+using Microsoft.AspNetCore.Mvc;
+using Stimulsoft.Report;
 using Stimulsoft.Report.Angular;
 using Stimulsoft.Report.Web;
 
@@ -395,7 +454,7 @@ public class DesignerController : Controller
         return StiAngularDesigner.ProcessRequestResult(this);
     }
 
-    public IActionResult GetReport()
+    private IActionResult GetReport()
     {
         var report = StiReport.CreateNewReport();
         var path = StiAngularHelper.MapPath(this, "Reports/MasterDetail.mrt");
@@ -403,17 +462,17 @@ public class DesignerController : Controller
         return StiAngularDesigner.GetReportResult(this, report);
     }
 
-    public IActionResult SaveReport()
+    private IActionResult SaveReport()
     {
         var report = StiAngularDesigner.GetReportObject(this);
-        var path = StiAngularHelper.MapPath(this, "Reports/MasterDetail.mrt");
+        var path = StiAngularHelper.MapPath(this, "Reports/Edited.mrt");
         report.Save(path);
         return StiAngularDesigner.SaveReportResult(this);
     }
 }
 ```
 
-The `(design)` event on the Viewer fires when the user clicks the Design button, allowing you to toggle to the Designer component.
+The button switches components. The Save action writes to `Reports/Edited.mrt` in this single-user example. Give the app write access to that directory. In production, authorize edits and keep each user’s files separate. The controller loads a fixed template. Switching back does not save edits.
 
 ---
 
@@ -451,19 +510,23 @@ options.Actions.EmailReport = "EmailReport";
 options.Toolbar.ShowSendEmailButton = true;
 ```
 
-**Add the `EmailReport` action:**
+**Add the `EmailReport` action:** Set the four SMTP environment variables on the server. Require authentication, restrict recipients and limit requests before enabling email for users.
 ```csharp
 [HttpPost]
 public IActionResult EmailReport()
 {
+    var names = new[] { "SMTP_FROM", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD" };
+    if (names.Any(name => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name))))
+        return StatusCode(503, "Email is not configured.");
+
     StiEmailOptions options = StiAngularViewer.GetEmailOptions(this);
 
     // Fill server-side SMTP settings
-    options.AddressFrom = "admin_address@test.com";
-    options.Host = "smtp.test.com";
+    options.AddressFrom = Environment.GetEnvironmentVariable("SMTP_FROM");
+    options.Host = Environment.GetEnvironmentVariable("SMTP_HOST");
     options.Port = 465;
-    options.UserName = "admin_address@test.com";
-    options.Password = "admin_password";
+    options.UserName = Environment.GetEnvironmentVariable("SMTP_USER");
+    options.Password = Environment.GetEnvironmentVariable("SMTP_PASSWORD");
 
     return StiAngularViewer.EmailReportResult(this, options);
 }
@@ -486,25 +549,24 @@ import { StimulsoftViewerModule } from 'stimulsoft-viewer-angular';
     selector: 'app-root',
     imports: [StimulsoftViewerModule],
     templateUrl: './app.component.html',
-    styleUrl: './app.component.css'
+    standalone: true
 })
 export class AppComponent {
     title = 'viewer';
 }
 ```
 
-**Bootstrap with `appConfig`:**
+Use the template from question 3 with `src/app/app.component.ts`. This setup uses `zone.js` and `@angular/animations` compatible with your Angular installation. Ensure the project loads Zone.js only once.
+
+**`src/app/app.config.ts`:**
 ```typescript
 import { ApplicationConfig, provideZoneChangeDetection } from '@angular/core';
-import { provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { provideAnimationsAsync } from '@angular/platform-browser/animations/async';
-import { routes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
     providers: [
         provideZoneChangeDetection({ eventCoalescing: true }),
-        provideRouter(routes),
         provideHttpClient(),
         provideAnimationsAsync()
     ]
@@ -513,6 +575,7 @@ export const appConfig: ApplicationConfig = {
 
 **`main.ts`:**
 ```typescript
+import 'zone.js';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { appConfig } from './app/app.config';
 import { AppComponent } from './app/app.component';

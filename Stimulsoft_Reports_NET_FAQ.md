@@ -27,17 +27,17 @@ Install via NuGet Package Manager in Visual Studio:
 
 **Package Manager Console:**
 ```powershell
-Install-Package Stimulsoft.Reports.Win
+Install-Package Stimulsoft.Reports.Net
 ```
 
 **.NET CLI:**
 ```bash
-dotnet add package Stimulsoft.Reports.Win
+dotnet add package Stimulsoft.Reports.Net
 ```
 
-Or search for `Stimulsoft.Reports.Win` in the NuGet UI inside Visual Studio.
+Or search for `Stimulsoft.Reports.Net` in the NuGet UI inside Visual Studio.
 
-**Supported frameworks:** .NET Framework 4.5.2+, .NET 6.0, .NET 8.0
+**Windows targets:** .NET Framework 4.6.2 and 4.7.2, plus .NET 6, 8 and 10 for Windows. For a new WinForms application, target `net10.0-windows`. The minimum .NET Framework version is 4.6.2. Retarget older projects before upgrading.
 
 After installation add the using directives you need:
 ```csharp
@@ -51,26 +51,23 @@ using Stimulsoft.Base;
 
 ## 2. How to activate the license?
 
-Call license activation **before** any other Stimulsoft API call — typically in the constructor of your main form or in `Program.cs`.
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in the desktop entry point before creating the first form. Leave the variable unset to run the trial.
 
 ```csharp
-// Option 1: key string directly in code
-Stimulsoft.Base.StiLicense.Key = "your activation code...";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-// Option 2: load from a .key file
-Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-// Option 3: load from a byte array
-Stimulsoft.Base.StiLicense.LoadFromBytes(bytes);
-
-// Option 4: load from a stream
-Stimulsoft.Base.StiLicense.LoadFromStream(stream);
-
-// Option 5: load from an embedded assembly resource
-Stimulsoft.Base.StiLicense.LoadFromEntryAssembly(assembly, "stimulsoft-license.key");
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
 
-You can get your license key or download the license file from your [user account](https://devs.stimulsoft.com/).
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
@@ -88,7 +85,7 @@ StiReport report = new StiReport();
 report.Load("report.mrt");
 ```
 
-Report templates are stored as `.mrt` files (XML-based). These are design-time files — they contain the layout but no rendered data.
+Report templates are stored as `.mrt` files (XML or JSON). These are design-time files — they contain the layout but no rendered data.
 
 ---
 
@@ -111,11 +108,24 @@ This registers the schema structure in the report so it is available in the desi
 
 ## 5. How to render a report?
 
-**Render and show in a preview window in one call:**
+**Open a modal preview from a standalone WinForms application**
+
+Place `report.mrt` in the working directory. Use this entry point in a WinForms project without another `Main` method.
 ```csharp
-StiReport report = new StiReport();
-report.Load("report.mrt");
-report.Show();
+using System;
+using Stimulsoft.Report;
+
+class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        StiReport report = new StiReport();
+        report.Load("report.mrt");
+        report.CalculationMode = StiCalculationMode.Interpretation;
+        report.Show(true);
+    }
+}
 ```
 
 `Show()` automatically calls `Render()` if the report has not been rendered yet.
@@ -139,12 +149,12 @@ await report.RenderAsync();
 
 ## 6. How to access variables?
 
-Variables are defined in the report designer. Read and write them from code after calling `Compile()`:
+Variables are defined in the report designer. Use the exact names and data types defined in your template. For an interpreted report, set the values before rendering:
 
 ```csharp
 StiReport report = new StiReport();
 report.Load("Variables.mrt");
-report.Compile(); // required before accessing variables
+report.CalculationMode = StiCalculationMode.Interpretation;
 
 // Set a variable
 report["VariableName"] = "Value";
@@ -213,13 +223,20 @@ report.Design();
 
 **Handle the save event:**
 ```csharp
-StiReport report = new StiReport();
-report.Load("report.mrt");
-report.StiReportDesigner.EventSave += (sender, args) =>
+using Stimulsoft.Report.Design;
+
+// Register once at application startup.
+StiDesigner.SavingReport += (sender, args) =>
 {
-    var saved = (StiReport)sender;
-    saved.Save("report.mrt");
+    if (args.EventSource == StiSaveEventSource.SaveAs) return;
+    var current = ((IStiDesignerBase)sender).Report;
+    current.Save("Edited.mrt");
+    args.Processed = true;
 };
+
+// Run this in the command that opens the designer.
+var report = new StiReport();
+report.Load("report.mrt");
 report.Design();
 ```
 
@@ -241,25 +258,32 @@ report.SaveDocument("document.mdc");
 ```csharp
 StiReport report = new StiReport();
 report.LoadDocument("document.mdc");
-report.Show();
+report.Show(true);
 ```
 
 ---
 
 ## 10. How to print a report without preview?
 
-**Print directly from a template (renders first, then prints):**
+**Print from a template:** `Print()` may open a printer dialog. For unattended printing, explicitly select a printer and pass `false` for the dialog flag. The following Windows example writes to a PDF file using the Microsoft Print to PDF driver.
 ```csharp
 StiReport report = new StiReport();
 report.Load("report.mrt");
-report.Print();
+var settings = new System.Drawing.Printing.PrinterSettings {
+    PrinterName = "Microsoft Print to PDF",
+    PrintToFile = true,
+    PrintFileName = System.IO.Path.GetFullPath("printed-template.pdf")
+};
+if (!settings.IsValid) throw new InvalidOperationException("PDF printer not installed.");
+report.Print(false, settings);
 ```
 
-**Print from a previously rendered document:**
+**Print from a previously rendered document:** Reuse the `settings` object above, or pass it into the method that prints the document.
 ```csharp
 StiReport report = new StiReport();
 report.LoadDocument("document.mdc");
-report.Print();
+settings.PrintFileName = System.IO.Path.GetFullPath("printed-document.pdf");
+report.Print(false, settings);
 ```
 
 ---
@@ -275,8 +299,8 @@ report.Load("report.mrt");
 report.Render();
 
 report.ExportDocument(StiExportFormat.Pdf,        "report.pdf");
-report.ExportDocument(StiExportFormat.Excel2007,  "report.xlsx");
-report.ExportDocument(StiExportFormat.Word2007,   "report.docx");
+report.ExportDocument(StiExportFormat.Excel,  "report.xlsx");
+report.ExportDocument(StiExportFormat.Word,   "report.docx");
 report.ExportDocument(StiExportFormat.ImagePng,   "report.png");
 ```
 
@@ -298,8 +322,8 @@ await report.ExportDocumentAsync(StiExportFormat.Pdf, "report.pdf");
 | Format | Constant |
 |--------|----------|
 | PDF | `StiExportFormat.Pdf` |
-| Excel 2007+ | `StiExportFormat.Excel2007` |
-| Word 2007+ | `StiExportFormat.Word2007` |
+| Excel 2007+ | `StiExportFormat.Excel` |
+| Word 2007+ | `StiExportFormat.Word` |
 | PNG image | `StiExportFormat.ImagePng` |
 | HTML | `StiExportFormat.Html` |
 | CSV | `StiExportFormat.Csv` |
@@ -319,7 +343,7 @@ StiReport report = new StiReport();
 report.Load("report.mrt");
 report.Dictionary.Databases.Clear();
 report.RegData("Demo", dataSet);
-report.Show();
+report.Show(true);
 ```
 
 `StiJsonToDataSetConverterV2` automatically converts a JSON file into a `DataSet` with typed columns, ready for use in any report.

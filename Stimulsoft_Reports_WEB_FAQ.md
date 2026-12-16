@@ -1,6 +1,6 @@
 # Stimulsoft Reports.WEB FAQ
 
-Quick answers for developers integrating Stimulsoft Reports.WEB into ASP.NET Web Forms applications.
+Quick answers for developers integrating Stimulsoft Reports.WEB into ASP.NET Core MVC, Razor Pages, classic ASP.NET MVC and Web Forms applications.
 
 ---
 
@@ -29,10 +29,25 @@ Install via NuGet Package Manager in Visual Studio:
 **Package Manager Console:**
 ```powershell
 Install-Package Stimulsoft.Reports.Web
-Install-Package Stimulsoft.Reports.WebDesign
 ```
 
-After installation, register the assemblies in your ASPX pages:
+**ASP.NET Core CLI**
+
+```bash
+dotnet add package Stimulsoft.Reports.Web
+```
+
+**Supported targets:** .NET Framework 4.6.2 and 4.7.2 for Web Forms or classic MVC. Use .NET 6, 8 or 10 for ASP.NET Core MVC and Razor Pages. For new projects use .NET 10. The package includes the web designer assembly.
+
+| Application | Viewer | Designer |
+| --- | --- | --- |
+| ASP.NET Core MVC or Razor Pages | StiNetCoreViewer | StiNetCoreDesigner |
+| ASP.NET MVC on .NET Framework | StiMvcViewer | StiMvcDesigner |
+| ASP.NET Web Forms | StiWebViewer | StiWebDesigner |
+
+For Angular, React and Blazor integration see the [Angular FAQ](Stimulsoft_Reports_ANGULAR_FAQ.md), [React FAQ](Stimulsoft_Reports_REACT_FAQ.md) and [Blazor FAQ](Stimulsoft_Reports_BLAZOR_FAQ.md).
+
+**Web Forms only:** register the assemblies in your ASPX pages:
 
 ```aspx
 <%@ Register Assembly="Stimulsoft.Report.Web" Namespace="Stimulsoft.Report.Web" TagPrefix="cc1" %>
@@ -44,31 +59,238 @@ For the designer:
 <%@ Register Assembly="Stimulsoft.Report.WebDesign" Namespace="Stimulsoft.Report.Web" TagPrefix="cc1" %>
 ```
 
-**Supported framework:** ASP.NET Web Forms (.NET Framework).
+The ASPX markup, code-behind event handlers and control assignments below apply to Web Forms only. For MVC and Razor Pages, see the Viewer in question 3 and the Designer in question 11.
 
 ---
 
 ## 2. How to activate the license?
 
-Set the license key in the static constructor of your page class, so it executes once before any report operations:
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in Program.cs before building the ASP.NET Core app, or in Application_Start for classic MVC and Web Forms. Leave the variable unset to run the trial.
 
 ```csharp
-static Default()
-{
-    // Option 1: key string directly in code
-    Stimulsoft.Base.StiLicense.Key = "your-license-key-here";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-    // Option 2: load from a file
-    Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-    // Option 3: load from a stream
-    Stimulsoft.Base.StiLicense.LoadFromStream(stream);
-}
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
+
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
 ## 3. How to show a report in the Web Viewer?
+
+| Project | View a report | Edit and save a template |
+| --- | --- | --- |
+| ASP.NET Core MVC | [Viewer](#aspnet-core-mvc--viewer) | [Designer](#aspnet-core-mvc--designer) |
+| Razor Pages | [Viewer](#razor-pages--viewer) | [Designer](#razor-pages--designer) |
+| Classic ASP.NET MVC | [Viewer](#classic-aspnet-mvc--viewer) | [Designer](#classic-aspnet-mvc--designer) |
+| Web Forms | [Viewer](#web-forms--viewer) | [Designer](#web-forms--designer) |
+
+Choose one of the MVC or Razor Pages projects below. In its root, create `App_Data` and copy a trusted, self-contained template to `App_Data/Shapes.mrt`. Keep this folder outside the public web root. The viewer opens `Edited.mrt` after the [Designer](#11-how-to-use-the-web-designer) saves a copy.
+
+### ASP.NET Core MVC — Viewer
+
+Start with an empty ASP.NET Core project (`dotnet new web`). Install `Stimulsoft.Reports.Web` as shown in question 1. Replace the contents of `Program.cs` and add the other files shown below.
+
+`Program.cs`
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddControllersWithViews();
+builder.Services.AddMemoryCache();
+var app = builder.Build();
+app.MapControllerRoute("default", "{controller=Viewer}/{action=Index}");
+app.Run();
+```
+
+`Controllers/ViewerController.cs`
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class ViewerController : Controller
+{
+    public IActionResult Index() => View();
+
+    [HttpPost]
+    public IActionResult GetReport()
+    {
+        var report = new StiReport();
+        var saved = StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : StiNetCoreHelper.MapPath(this, "App_Data/Shapes.mrt"));
+        return StiNetCoreViewer.GetReportResult(this, report);
+    }
+
+    public IActionResult ViewerEvent() =>
+        StiNetCoreViewer.ViewerEventResult(this);
+}
+```
+
+`Views/Viewer/Index.cshtml`
+
+```cshtml
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Viewer</title></head>
+<body>
+@Html.StiNetCoreViewer(new StiNetCoreViewerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        ViewerEvent = "ViewerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Run `dotnet run` and open `/Viewer`. The viewer displays the first page of the report.
+
+### Razor Pages — Viewer
+
+Use the page handlers below for both GET and POST component events. Keep the default Razor Pages antiforgery protection enabled.
+
+Start with an empty ASP.NET Core project (`dotnet new web`). Install `Stimulsoft.Reports.Web` as shown in question 1. Replace the contents of `Program.cs` and add the other files shown below.
+
+`Program.cs`
+
+```csharp
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddRazorPages();
+builder.Services.AddMemoryCache();
+var app = builder.Build();
+app.MapRazorPages();
+app.Run();
+```
+
+`Pages/Viewer.cshtml.cs`
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class ViewerModel : PageModel
+{
+    public void OnGet() { }
+
+    public IActionResult OnPostGetReport()
+    {
+        var report = new StiReport();
+        var saved = StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : StiNetCoreHelper.MapPath(this, "App_Data/Shapes.mrt"));
+        return StiNetCoreViewer.GetReportResult(this, report);
+    }
+
+    public IActionResult OnGetViewerEvent() =>
+        StiNetCoreViewer.ViewerEventResult(this);
+
+    public IActionResult OnPostViewerEvent() =>
+        StiNetCoreViewer.ViewerEventResult(this);
+}
+```
+
+`Pages/Viewer.cshtml`
+
+```cshtml
+@page
+@model ViewerModel
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Viewer</title></head>
+<body>
+@Html.StiNetCoreViewer(new StiNetCoreViewerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        ViewerEvent = "ViewerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Run `dotnet run` and open `/Viewer`. The viewer displays the first page of the report.
+
+### Classic ASP.NET MVC — Viewer
+
+Create an ASP.NET Web Application (.NET Framework) with the MVC template. Keep its default `{controller}/{action}/{id}` route and `Views/Web.config`. Install `Stimulsoft.Reports.Web` from the Package Manager Console.
+
+Keep the assembly binding redirects for `System.Web.Mvc` and `System.Web.WebPages` in the **root** `Web.config`. If IIS Express returns HTTP 500 with a manifest mismatch (`0x80131040`), select the MVC project in Package Manager Console and run the following command for a `packages.config` project:
+
+```powershell
+Add-BindingRedirect
+```
+
+Check that each redirect targets the assembly version of the corresponding DLL in `bin`. Rebuild and restart IIS Express.
+
+`Controllers/ViewerController.cs`
+
+```csharp
+using System.Web.Mvc;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class ViewerController : Controller
+{
+    public ActionResult Index() => View();
+
+    [HttpPost]
+    public ActionResult GetReport()
+    {
+        var report = new StiReport();
+        var saved = Server.MapPath("~/App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : Server.MapPath("~/App_Data/Shapes.mrt"));
+        return StiMvcViewer.GetReportResult(report);
+    }
+
+    public ActionResult ViewerEvent() =>
+        StiMvcViewer.ViewerEventResult();
+}
+```
+
+`Views/Viewer/Index.cshtml`
+
+```cshtml
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Viewer</title></head>
+<body>
+@Html.Stimulsoft().StiMvcViewer(new StiMvcViewerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        ViewerEvent = "ViewerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Start IIS Express and open `/Viewer`. The viewer displays the first page of the report.
+
+### Web Forms — Viewer
+
 
 **ASPX markup:**
 ```aspx
@@ -204,7 +426,7 @@ protected void Page_Load(object sender, EventArgs e)
 
 ## 6. How to access variables?
 
-Variables are defined in the report designer. Compile the report first, then set values from code:
+Variables are defined in the report designer. For a compiled Web Forms template, compile the report before setting values. An interpreted template can accept values directly:
 
 ```csharp
 var report = new StiReport();
@@ -262,8 +484,8 @@ report.Load(Server.MapPath("Reports/SimpleList.mrt"));
 // Print as PDF (opens a PDF in the browser for printing)
 StiReportResponse.PrintAsPdf(report);
 
-// Print as HTML (triggers the browser's print dialog)
-StiReportResponse.PrintAsHtml(report);
+// Alternatively, use HTML instead of PDF in a separate request:
+// StiReportResponse.PrintAsHtml(report);
 ```
 
 ---
@@ -314,12 +536,14 @@ Themes can be changed dynamically at runtime:
 
 **Viewer:**
 ```csharp
+string selectedThemeName = "Office2022BlackOrange";
 StiWebViewer1.Theme = (StiViewerTheme)Enum.Parse(
     typeof(StiViewerTheme), selectedThemeName);
 ```
 
 **Designer:**
 ```csharp
+string selectedThemeName = "Office2022BlackCarmine";
 StiWebDesigner1.Theme = (StiDesignerTheme)Enum.Parse(
     typeof(StiDesignerTheme), selectedThemeName);
 ```
@@ -329,6 +553,197 @@ Available theme enums include: `Office2013LightGrayPurple`, `Office2022BlackOran
 ---
 
 ## 11. How to use the Web Designer?
+
+These local, single-user examples require write access to `App_Data`. **Save** replaces `Edited.mrt` and preserves `Shapes.mrt`. For production, authenticate users, authorize each read and write, protect requests against CSRF and isolate each user's files. Never derive paths from the client file name.
+
+### ASP.NET Core MVC — Designer
+
+Use the [ASP.NET Core MVC Viewer](#aspnet-core-mvc--viewer) project from question 3. Add both files below.
+
+`Controllers/DesignerController.cs`
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class DesignerController : Controller
+{
+    public IActionResult Index() => View();
+
+    [HttpPost]
+    public IActionResult GetReport()
+    {
+        var report = new StiReport();
+        var saved = StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : StiNetCoreHelper.MapPath(this, "App_Data/Shapes.mrt"));
+        return StiNetCoreDesigner.GetReportResult(this, report);
+    }
+
+    [HttpPost]
+    public IActionResult SaveReport()
+    {
+        var report = StiNetCoreDesigner.GetReportObject(this);
+        report.Save(StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt"));
+        return StiNetCoreDesigner.SaveReportResult(this);
+    }
+
+    public IActionResult DesignerEvent() =>
+        StiNetCoreDesigner.DesignerEventResult(this);
+}
+```
+
+`Views/Designer/Index.cshtml`
+
+```cshtml
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Designer</title></head>
+<body>
+@Html.StiNetCoreDesigner(new StiNetCoreDesignerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        SaveReport = "SaveReport",
+        DesignerEvent = "DesignerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Run `dotnet run` and open `/Designer`. Press **Ctrl+S** in the designer, then reopen `/Viewer` to check the saved report.
+
+### Razor Pages — Designer
+
+Use the [Razor Pages Viewer](#razor-pages--viewer) project from question 3. Add both files below.
+
+`Pages/Designer.cshtml.cs`
+
+```csharp
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class DesignerModel : PageModel
+{
+    public void OnGet() { }
+
+    public IActionResult OnPostGetReport()
+    {
+        var report = new StiReport();
+        var saved = StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : StiNetCoreHelper.MapPath(this, "App_Data/Shapes.mrt"));
+        return StiNetCoreDesigner.GetReportResult(this, report);
+    }
+
+    public IActionResult OnPostSaveReport()
+    {
+        var report = StiNetCoreDesigner.GetReportObject(this);
+        report.Save(StiNetCoreHelper.MapPath(this, "App_Data/Edited.mrt"));
+        return StiNetCoreDesigner.SaveReportResult(this);
+    }
+
+    public IActionResult OnGetDesignerEvent() =>
+        StiNetCoreDesigner.DesignerEventResult(this);
+
+    public IActionResult OnPostDesignerEvent() =>
+        StiNetCoreDesigner.DesignerEventResult(this);
+}
+```
+
+`Pages/Designer.cshtml`
+
+```cshtml
+@page
+@model DesignerModel
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Designer</title></head>
+<body>
+@Html.StiNetCoreDesigner(new StiNetCoreDesignerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        SaveReport = "SaveReport",
+        DesignerEvent = "DesignerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Run `dotnet run` and open `/Designer`. Press **Ctrl+S** in the designer, then reopen `/Viewer` to check the saved report.
+
+### Classic ASP.NET MVC — Designer
+
+Use the [Classic ASP.NET MVC Viewer](#classic-aspnet-mvc--viewer) project from question 3. Add both files below.
+
+`Controllers/DesignerController.cs`
+
+```csharp
+using System.Web.Mvc;
+using Stimulsoft.Report;
+using Stimulsoft.Report.Mvc;
+
+public class DesignerController : Controller
+{
+    public ActionResult Index() => View();
+
+    [HttpPost]
+    public ActionResult GetReport()
+    {
+        var report = new StiReport();
+        var saved = Server.MapPath("~/App_Data/Edited.mrt");
+        report.Load(System.IO.File.Exists(saved) ? saved : Server.MapPath("~/App_Data/Shapes.mrt"));
+        return StiMvcDesigner.GetReportResult(report);
+    }
+
+    [HttpPost]
+    public ActionResult SaveReport()
+    {
+        var report = StiMvcDesigner.GetReportObject();
+        report.Save(Server.MapPath("~/App_Data/Edited.mrt"));
+        return StiMvcDesigner.SaveReportResult();
+    }
+
+    public ActionResult DesignerEvent() =>
+        StiMvcDesigner.DesignerEventResult();
+}
+```
+
+`Views/Designer/Index.cshtml`
+
+```cshtml
+@using Stimulsoft.Report.Mvc
+@{ Layout = null; }
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>Designer</title></head>
+<body>
+@Html.Stimulsoft().StiMvcDesigner(new StiMvcDesignerOptions
+{
+    Actions =
+    {
+        GetReport = "GetReport",
+        SaveReport = "SaveReport",
+        DesignerEvent = "DesignerEvent"
+    }
+})
+</body>
+</html>
+```
+
+Start IIS Express and open `/Designer`. Press **Ctrl+S** in the designer, then reopen `/Viewer` to check the saved report.
+
+### Web Forms — Designer
 
 **ASPX markup:**
 ```aspx
@@ -371,7 +786,7 @@ protected void StiWebDesigner1_PreviewReport(object sender, StiReportDataEventAr
 protected void StiWebDesigner1_SaveReport(object sender, StiSaveReportEventArgs e)
 {
     var report = e.Report;
-    report.Save(Server.MapPath(@"Reports\" + report.ReportName + ".mrt"));
+    report.Save(Server.MapPath("~/App_Data/Edited.mrt"));
 }
 ```
 
@@ -393,13 +808,13 @@ Set the `Localization` property to point to a localization XML file:
 
 **Viewer:**
 ```csharp
-StiWebViewer1.Localization = $"Localization/{selectedLanguage}.xml";
+StiWebViewer1.Localization = "Localization/de.xml";
 StiWebViewer1.Report = report;
 ```
 
 **Designer:**
 ```csharp
-StiWebDesigner1.Localization = $"Localization/{selectedLanguage}.xml";
+StiWebDesigner1.Localization = "Localization/de.xml";
 StiWebDesigner1.Report = report;
 ```
 
@@ -413,14 +828,26 @@ Report caching stores rendered reports between requests to improve performance. 
 
 **File-based cache example:**
 ```csharp
+using System.IO;
 using Stimulsoft.Report;
 using Stimulsoft.Report.Web;
 
 public class StiFileCacheHelper : StiCacheHelper
 {
+    private static string CachePath(string id)
+    {
+        var folder = System.Web.Hosting.HostingEnvironment.MapPath("~/App_Data/CacheFiles");
+        Directory.CreateDirectory(folder);
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        {
+            var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(id));
+            return Path.Combine(folder, System.BitConverter.ToString(hash) + ".cache");
+        }
+    }
+
     public override StiReport GetReport(string guid)
     {
-        var path = HttpContext.Server.MapPath(Path.Combine("CacheFiles", guid));
+        var path = CachePath(guid);
         if (File.Exists(path))
         {
             var report = new StiReport();
@@ -439,23 +866,19 @@ public class StiFileCacheHelper : StiCacheHelper
         var packedReport = guid.EndsWith(GUID_ReportTemplate)
             ? report.SavePackedReportToString()
             : report.SavePackedDocumentToString();
-        var path = HttpContext.Server.MapPath(Path.Combine("CacheFiles", guid));
+        var path = CachePath(guid);
         File.WriteAllText(path, packedReport);
     }
 
     public override void RemoveReport(string guid)
     {
-        var path = HttpContext.Server.MapPath(Path.Combine("CacheFiles", guid));
+        var path = CachePath(guid);
         if (File.Exists(path)) File.Delete(path);
     }
 }
-
-// Assign in the page constructor:
-public MyPage()
-{
-    StiWebViewer.CacheHelper = new StiFileCacheHelper();
-}
 ```
+
+In the Web Forms page constructor, assign `StiWebViewer.CacheHelper = new StiFileCacheHelper();`. Give the app write access to `App_Data`. Hashing the ID keeps file names independent of paths. Enforce report permissions separately.
 
 Other cache backends (default in-memory, SQL Server) follow the same pattern — override `GetReport`, `SaveReport`, and `RemoveReport`.
 

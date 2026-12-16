@@ -29,7 +29,7 @@ Install the NuGet package:
 dotnet add package Stimulsoft.Reports.Avalonia
 ```
 
-**Supported frameworks:** .NET 6.0, .NET 8.0.
+**Package targets:** .NET 6, 8 and 10. Check the dependencies of `Stimulsoft.Reports.Avalonia` on NuGet for your target framework before choosing an Avalonia release. Keep the Avalonia packages on the same release. The example uses .NET 10.
 
 The project requires Avalonia UI packages (`Avalonia`, `Avalonia.Desktop`, `Avalonia.Themes.Fluent`). A minimal `.csproj` file:
 
@@ -37,78 +37,99 @@ The project requires Avalonia UI packages (`Avalonia`, `Avalonia.Desktop`, `Aval
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="11.1.3" />
-    <PackageReference Include="Avalonia.Desktop" Version="11.1.3" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.1.3" />
-    <PackageReference Include="Stimulsoft.Reports.Avalonia" Version="2026.1.7" />
+    <PackageReference Include="Avalonia" Version="*" />
+    <PackageReference Include="Avalonia.Desktop" Version="*" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="*" />
+    <PackageReference Include="Stimulsoft.Reports.Avalonia" Version="*" />
+    <None Update="Shapes.mrt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
 ```
 
-In the `MainWindow` constructor, initialize the Avalonia mode and apply the theme:
-
-```csharp
-StiOptions.Configuration.IsAvalonia = true;
-
-Application.Current.RequestedThemeVariant = ThemeVariant.Light;
-StiAvaloniaTheme.ApplyNewTheme(StiAvaloniaAppThemeAppearance.Light);
-```
+Place a self-contained `Shapes.mrt` template next to the project file. Set `StiOptions.Configuration.IsAvalonia` before creating reports.
 
 ---
 
 ## 2. How to activate the license?
 
-Use one of the methods in `Stimulsoft.Base.StiLicense` before creating reports:
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in the application entry point before initializing the UI. Leave the variable unset to run the trial.
 
 ```csharp
-// Option 1: set the key as a string
-Stimulsoft.Base.StiLicense.Key = "6vJhGtLLLz2GNviWmUTrhSqnO...";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-// Option 2: load from a file
-Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-// Option 3: load from a stream
-Stimulsoft.Base.StiLicense.LoadFromStream(stream);
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
 
-Set the license once at application startup, before any report operations.
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
 ## 3. How to show a report in the Viewer?
 
-Create an `StiViewerControl`, load a report, and display it in a window:
+Use this complete `Program.cs` with the project from question 1. Run `dotnet run` from the project directory.
 
 ```csharp
+using System;
+using System.IO;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Themes.Fluent;
 using Stimulsoft.Report;
 using Stimulsoft.Report.Viewer.Avalonia.Viewer;
 
-var report = new StiReport();
-var stream = AssetLoader.Open(new Uri("avares://MyApp/Reports/SimpleList.mrt"));
-report.Load(stream);
-report.CalculationMode = StiCalculationMode.Interpretation;
-
-var window = new Window
+public class App : Application
 {
-    WindowState = WindowState.Maximized,
-    Content = new StiViewerControl
-    {
-        Report = report
-    }
-};
+    [STAThread]
+    public static void Main(string[] args) =>
+        AppBuilder.Configure<App>().UsePlatformDetect()
+            .StartWithClassicDesktopLifetime(args);
 
-await window.ShowDialog<bool?>(desktop.MainWindow);
+    public override void Initialize() => Styles.Add(new FluentTheme());
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            StiOptions.Configuration.IsAvalonia = true;
+            var report = new StiReport();
+            report.Load(Path.Combine(AppContext.BaseDirectory, "Shapes.mrt"));
+            report.CalculationMode = StiCalculationMode.Interpretation;
+            desktop.MainWindow = new Window
+            {
+                Title = "Shapes",
+                Width = 900,
+                Height = 700,
+                Content = new StiViewerControl { Report = report }
+            };
+        }
+        base.OnFrameworkInitializationCompleted();
+    }
+}
 ```
 
-Reports are loaded from Avalonia assets using `AssetLoader.Open()` with a URI in the format `avares://AssemblyName/Path/Report.mrt`. You can also load from a file path using `report.Load(filePath)`.
+For templates embedded as Avalonia resources, use `AssetLoader.Open()` with an `avares://AssemblyName/Path/Report.mrt` URI instead.
 
 To embed the Viewer directly in a window, place `StiViewerControl` in AXAML:
 
 ```xml
-<viewer:StiViewerControl x:Name="viewerControl" />
+<Window xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:viewer="using:Stimulsoft.Report.Viewer.Avalonia.Viewer"
+    x:Class="Example.Embedded">
+    <viewer:StiViewerControl x:Name="viewerControl" />
+</Window>
 ```
 
 And assign the report in code-behind:
@@ -211,28 +232,31 @@ Variable value types must match the types defined in the report template. Variab
 
 ## 7. How to export a report from code?
 
-First render the report with `RenderWithWpf()`, then use the async export methods on `StiViewerControl`:
+In an async button handler on an open Avalonia window, render the report, then choose one export command. The viewer methods use interactive dialogs. For an unattended PDF export, use the file API instead.
 
 ```csharp
 var report = new StiReport();
 report.Load(stream);
 report.CalculationMode = StiCalculationMode.Interpretation;
-report.RenderWithWpf(false);
+report.Render(false);
+
+// Unattended PDF export to a writable file
+report.ExportDocument(StiExportFormat.Pdf, "output.pdf");
 
 // Export to PDF
-await StiViewerControl.ExportPdfAsync(report);
+// await StiViewerControl.ExportPdfAsync(report);
 
 // Export to HTML
-await StiViewerControl.ExportHtmlAsync(report);
+// await StiViewerControl.ExportHtmlAsync(report);
 
 // Export to Excel
-await StiViewerControl.ExportExcelAsync(report);
+// await StiViewerControl.ExportExcelAsync(report);
 
 // Export to Text
-await StiViewerControl.ExportTxtAsync(report);
+// await StiViewerControl.ExportTxtAsync(report);
 
 // Export to RTF
-await StiViewerControl.ExportRtfAsync(report);
+// await StiViewerControl.ExportRtfAsync(report);
 ```
 
 The export methods are static async methods on `StiViewerControl`. Available formats: PDF, HTML, Excel, Text, RTF.
@@ -300,7 +324,7 @@ Both the Avalonia theme and the Stimulsoft theme must be set together. The theme
 
 ## 10. How to globalize a report?
 
-Implement `IStiGlobalizationManager` and assign it to the report's `GlobalizationManager` property:
+Add [GlobalizationManager.cs](https://github.com/stimulsoft/Samples-Reports.AVALONIA/blob/main/NET%208.0/Globalizing%20Reports/GlobalizationManager.cs) from the Globalizing Reports sample to your project, then import `Globalizing_Reports`. This helper implements `IStiGlobalizationManager`. Replace `MyApp.MyResources` with your resource base name:
 
 ```csharp
 using System.Globalization;

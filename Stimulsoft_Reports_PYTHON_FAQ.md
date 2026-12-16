@@ -30,12 +30,12 @@ Quick answers for developers integrating Stimulsoft Reports into Python applicat
 Install the package from PyPI:
 
 ```bash
-pip install stimulsoft-reports
+python -m pip install --upgrade stimulsoft-reports
 ```
 
 **Supported frameworks:** Flask, Django, Tornado.
 
-**Supported Python versions:** Python 3.x.
+**Supported Python versions:** Python 3.10 or later.
 
 The package includes the Viewer, Designer, and Report engine. For server-side report rendering and exporting, Node.js is additionally required (see [question 16](#16-how-to-configure-and-install-nodejs)).
 
@@ -46,13 +46,20 @@ The package includes the Viewer, Designer, and Report engine. For server-side re
 Use `StiLicense` to set your license key before creating any report or viewer objects:
 
 ```python
+import os
 from stimulsoft_reports import StiLicense
 
-# Option 1: set the key as a string
-StiLicense.setKey('your-license-key-here...')
+# 1. Key string
+key = os.getenv('STIMULSOFT_LICENSE_KEY')
+if key:
+    StiLicense.setKey(key)
 
-# Option 2: load from a file
-StiLicense.setFile('path/to/license.key')
+# 2. License file
+# StiLicense.setFile('license.key')
+
+# 3. Read a text stream containing the same key string
+# with open('key.txt', encoding='utf-8') as stream:
+#     StiLicense.setKey(stream.read().strip())
 ```
 
 The license must be set once at application startup, before any report operations.
@@ -61,10 +68,10 @@ The license must be set once at application startup, before any report operation
 
 ## 3. How to show a report in the Viewer?
 
-Create an `StiViewer` object, load a report, and return the response. The example below uses Flask:
+Install Flask with `python -m pip install Flask`. Save this example as `example.py` and put a self-contained template in `static/reports/SimpleList.mrt` next to it:
 
 ```python
-from flask import Blueprint, request, url_for
+from flask import Flask, Blueprint, request, url_for
 from stimulsoft_reports.report import StiReport
 from stimulsoft_reports.viewer import StiViewer
 
@@ -83,7 +90,12 @@ def index():
 
     viewer.report = report
     return viewer.getFrameworkResponse()
+
+server = Flask(__name__)
+server.register_blueprint(app)
 ```
+
+Run `python -m flask --app example:server run` and open `http://127.0.0.1:5000/viewer`.
 
 **Django** — the same pattern, but the view is a plain function receiving `request`, and URLs use `static()`:
 
@@ -226,6 +238,8 @@ Use the `onBeginProcessData` event on the Viewer or Designer. When assigning a *
 **Client-side data registration (JavaScript callback):**
 
 ```python
+from stimulsoft_reports.viewer import StiViewer
+
 viewer = StiViewer()
 viewer.onBeginProcessData += 'beginProcessData'
 ```
@@ -234,7 +248,9 @@ In the HTML template, define the JavaScript function:
 
 ```javascript
 function beginProcessData(args) {
-    // Register data on the client side
+    if (args.dataSource === "customers" && args.parameters?.Country) {
+        args.parameters.Country.value = "Germany";
+    }
 }
 ```
 
@@ -244,7 +260,7 @@ function beginProcessData(args) {
 from stimulsoft_reports.events import StiDataEventArgs
 
 def beginProcessData(args: StiDataEventArgs):
-    if args.dataSource == 'customers' and len(args.parameters) > 0:
+    if args.dataSource == 'customers' and 'Country' in args.parameters:
         args.parameters['Country'].value = 'Germany'
 
 viewer = StiViewer()
@@ -349,7 +365,7 @@ When using `StiEngineType.SERVER_NODE_JS`, the `loadFile()` method loads the rep
 
 ## 9. How to save a report template on the server side?
 
-Use the `onSaveReport` event on the Designer with a Python callback function:
+In Flask, register this blueprint on the application as in question 3. The save and export examples overwrite fixed files in the private instance directory. In production, authorize each write and isolate files per user.
 
 ```python
 import json
@@ -363,17 +379,17 @@ from stimulsoft_reports.report import StiReport
 app = Blueprint('save_report', __name__)
 
 def saveReport(args: StiReportEventArgs):
-    filePath = os.path.normpath(
-        os.getcwd() + url_for('static', filename='reports/' + args.fileName)
-    )
+    from flask import current_app
     try:
+        os.makedirs(current_app.instance_path, exist_ok=True)
+        filePath = os.path.join(current_app.instance_path, 'Edited.mrt')
         with open(filePath, mode='w', encoding='utf-8') as file:
             jsonReport = json.dumps(args.report, indent=4)
             file.write(jsonReport)
-    except Exception as e:
-        return StiResult.getError(str(e))
+    except (OSError, TypeError, ValueError):
+        return StiResult.getError("Unable to save the file.")
 
-    return f'The report was successfully saved to a {args.fileName} file.'
+    return 'Saved Edited.mrt.'
 
 
 @app.route('/save-report', methods=['GET', 'POST'])
@@ -406,7 +422,7 @@ from stimulsoft_reports.events import StiVariablesEventArgs
 from stimulsoft_reports.viewer import StiViewer
 
 def prepareVariables(args: StiVariablesEventArgs):
-    if len(args.variables) > 0:
+    if all(name in args.variables for name in ('Name', 'Surname', 'Email', 'Address', 'Sex', 'BirthDay')):
         args.variables['Name'].value = 'Maria'
         args.variables['Surname'].value = 'Anders'
         args.variables['Email'].value = 'm.anders@stimulsoft.com'
@@ -452,14 +468,16 @@ from stimulsoft_reports import StiResult
 from stimulsoft_reports.events import StiExportEventArgs
 
 def endExportReport(args: StiExportEventArgs):
-    filePath = os.path.normpath('reports/' + args.fileName)
+    from flask import current_app
     try:
+        os.makedirs(current_app.instance_path, exist_ok=True)
+        filePath = os.path.join(current_app.instance_path, 'Export.bin')
         with open(filePath, mode='wb') as file:
             file.write(args.data)
-    except Exception as e:
-        return StiResult.getError(str(e))
+    except (OSError, TypeError, ValueError):
+        return StiResult.getError("Unable to save the file.")
 
-    return f'The exported report was saved to {args.fileName}.'
+    return 'Saved Export.bin.'
 
 viewer.onEndExportReport += endExportReport
 ```
@@ -507,19 +525,20 @@ Localization files can be obtained from the [Stimulsoft Localization repository 
 
 ## 14. How to send a report by email?
 
-Enable the email button on the Viewer and handle the `onEmailReport` event with SMTP settings:
+Set `SMTP_FROM`, `SMTP_HOST`, `SMTP_USER` and `SMTP_PASSWORD` in the server environment. Authorize the sender and restrict recipients before enabling email. Configure SMTP through `onEmailReport`:
 
 ```python
+import os
 from stimulsoft_reports.events import StiEmailEventArgs
 from stimulsoft_reports.viewer import StiViewer
 
 def emailReport(args: StiEmailEventArgs):
-    args.settings.fromAddr = 'sender@example.com'
-    args.settings.host = 'smtp.example.com'
+    args.settings.fromAddr = os.environ['SMTP_FROM']
+    args.settings.host = os.environ['SMTP_HOST']
     args.settings.port = 465
-    args.settings.login = 'smtp_login'
-    args.settings.password = 'smtp_password'
-    return 'The Email has been sent successfully.'
+    args.settings.login = os.environ['SMTP_USER']
+    args.settings.password = os.environ['SMTP_PASSWORD']
+    # The viewer handles delivery after this callback configures SMTP.
 
 viewer = StiViewer()
 viewer.options.toolbar.showSendEmailButton = True
@@ -574,30 +593,15 @@ This pattern is useful when you need to embed the Viewer or Designer into an HTM
 
 ## 16. How to configure and install Node.js?
 
-Node.js is required for server-side report rendering and exporting. Use `StiNodeJs` to install and configure it:
+Node.js is required for server-side report rendering and exporting. Install Node.js with npm first. Run the package setup below from the same directory you use to start the application. This also installs the required JavaScript engine for your edition:
 
 ```python
 from stimulsoft_reports import StiNodeJs
 
+# With Node.js and npm on PATH, run this once from the app directory.
 nodejs = StiNodeJs()
-
-# Optional: set the path to an already installed Node.js
-# nodejs.binDirectory = '/usr/bin/nodejs'
-
-# Optional: set the working directory for Node.js packages
-# nodejs.workingDirectory = '/path/to/working/dir'
-
-# Install Node.js from the official website
-result = nodejs.installNodeJS()
-
-# Install or update Stimulsoft packages for Node.js
-if result:
-    result = nodejs.updatePackages()
-
-if result:
-    print('Installation successful.')
-else:
-    print(nodejs.error)
+if not nodejs.updatePackages():
+    raise RuntimeError(nodejs.error)
 ```
 
 After installation, set `report.engine = StiEngineType.SERVER_NODE_JS` on the report object to enable server-side rendering (see [question 8](#8-how-to-render-and-export-on-the-server-side-using-nodejs)).

@@ -31,21 +31,23 @@ Quick answers for developers integrating Stimulsoft Reports.JS into web applicat
 
 ## 1. How do I install Stimulsoft Reports.JS?
 
+Serve the HTML and local scripts as UTF-8. Include `<meta charset="utf-8">` in the document head before loading scripts.
+
 **Via npm:**
 ```bash
-npm install stimulsoft-reports-js
+npm install stimulsoft-reports-js@latest
 ```
 
-**Via CDN** — add to the `<head>` of your HTML page:
+**Via jsDelivr** — add the required scripts to the document head. To avoid a third-party runtime dependency, use the local files below.
 ```html
 <!-- Core engine (always required) -->
-<script src="https://cdn.stimulsoft.com/js/stimulsoft.reports.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stimulsoft-reports-js@latest/Scripts/stimulsoft.reports.js"></script>
 
 <!-- Add if you need the viewer -->
-<script src="https://cdn.stimulsoft.com/js/stimulsoft.viewer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stimulsoft-reports-js@latest/Scripts/stimulsoft.viewer.js"></script>
 
 <!-- Add if you need the designer -->
-<script src="https://cdn.stimulsoft.com/js/stimulsoft.designer.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stimulsoft-reports-js@latest/Scripts/stimulsoft.designer.js"></script>
 ```
 
 **From local files** (after downloading the package):
@@ -85,9 +87,12 @@ npm install stimulsoft-reports-js
 <div id="viewerContent"></div>
 ```
 
-**Or render the viewer inline** (right where the script is placed):
+**Alternatively, render into a different container.** Create the container before calling the method:
 ```javascript
-viewer.renderHtml(); // no argument — renders at the current script position
+const host = document.createElement("div");
+host.id = "inlineViewer";
+document.body.appendChild(host);
+viewer.renderHtml(host.id);
 ```
 
 ---
@@ -158,14 +163,16 @@ var designer = new Stimulsoft.Designer.StiDesigner(null, "StiDesigner", false);
 designer.onSaveReport = function (e) {
     // Save as JSON string — send to your server or store locally
     var jsonString = e.report.saveToJsonString();
-    console.log("Report saved:", jsonString);
+    // The response confirms whether the server accepted the save.
 
-    // Example: POST to your backend
+    // Supply an authenticated endpoint that validates the report and the user’s permissions.
     fetch("/api/save-report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: jsonString
-    });
+    }).then(response => {
+        if (!response.ok) throw new Error("Save failed");
+    }).catch(error => console.error(error.message));
 };
 
 // Handle new report creation — register data so the designer can see it
@@ -312,8 +319,8 @@ Stimulsoft.System.StiObject.saveAs(pdfData, "report.pdf", "application/pdf");
 |----------|--------|
 | `StiExportFormat.Pdf` | PDF |
 | `StiExportFormat.Html` | HTML |
-| `StiExportFormat.Excel2007` | Excel (.xlsx) |
-| `StiExportFormat.Word2007` | Word (.docx) |
+| `StiExportFormat.Excel` | Excel (.xlsx) |
+| `StiExportFormat.Word` | Word (.docx) |
 | `StiExportFormat.Csv` | CSV |
 | `StiExportFormat.Text` | Plain text |
 | `StiExportFormat.ImagePng` | PNG image |
@@ -351,7 +358,7 @@ report.renderAsync(function () {
 **Load a previously saved rendered report:**
 ```javascript
 var report = new Stimulsoft.Report.StiReport();
-report.loadDocumentFromJsonString(savedJsonString);
+report.loadDocument(savedJsonString);
 
 var viewer = new Stimulsoft.Viewer.StiViewer(null, "StiViewer", false);
 viewer.report = report;
@@ -564,7 +571,11 @@ Stimulsoft.Report.Dictionary.StiCustomDatabase.registerCustomDatabase({
 
             case "RetrieveData":
                 // Return data for the requested table (command.queryString)
-                fetch("/api/data/" + command.queryString)
+                if (command.queryString !== "Orders") {
+                    callback({ success: false });
+                    break;
+                }
+                fetch("/api/data/Orders")
                     .then(r => r.json())
                     .then(data => callback({ success: true, data: data }));
                 break;
@@ -579,7 +590,7 @@ Stimulsoft.Report.Dictionary.StiCustomDatabase.registerCustomDatabase({
 
 ## 19. How do I supply custom HTTP headers for a JSON database?
 
-Use the `onBeginProcessData` event to inject headers before each data request:
+Use a trusted template with a JSON connection pointing to `/api/protected-data.json`. Supply your own `getAccessToken()` function and authorize only the expected same-origin resource:
 
 ```javascript
 var report = new Stimulsoft.Report.StiReport();
@@ -589,15 +600,14 @@ report.onBeginProcessData = function (args) {
         args.database === "JSON" &&
         args.command === "GetData" &&
         args.pathData &&
-        args.pathData.indexOf("/api/protected-data.json") >= 0
+        new URL(args.pathData, location.href).href === new URL("/api/protected-data.json", location.origin).href
     ) {
         // Add any custom HTTP header
-        args.headers.push({ key: "X-Auth-Token", value: "YOUR_TOKEN_HERE" });
         args.headers.push({ key: "Authorization", value: "Bearer " + getAccessToken() });
     }
 };
 
-report.loadFile("reports/ReportWithProtectedJson.mrt");
+report.loadFile("reports/SimpleListWithProtectedJson.mrt");
 ```
 
 This works for both the report engine and viewer — `onBeginProcessData` fires before every data fetch.

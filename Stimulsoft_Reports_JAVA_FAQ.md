@@ -28,13 +28,13 @@
 
 ## 1. How do I install Stimulsoft Reports.JAVA?
 
-Stimulsoft Reports.JAVA is distributed as a Maven artifact. Add the following dependency to your `pom.xml`:
+Stimulsoft Reports.JAVA is distributed as a Maven artifact. Set `stimulsoft.version` in the `<properties>` section of your `pom.xml` to the latest stable release of [stimulsoft-reports-libs](https://central.sonatype.com/artifact/com.stimulsoft/stimulsoft-reports-libs). Then add this dependency:
 
 ```xml
 <dependency>
     <groupId>com.stimulsoft</groupId>
     <artifactId>stimulsoft-reports-libs</artifactId>
-    <version>2026.1.7</version>
+    <version>${stimulsoft.version}</version>
 </dependency>
 ```
 
@@ -44,7 +44,7 @@ For Spring Boot projects you may also need to exclude conflicting dependencies:
 <dependency>
     <groupId>com.stimulsoft</groupId>
     <artifactId>stimulsoft-reports-libs</artifactId>
-    <version>2026.1.7</version>
+    <version>${stimulsoft.version}</version>
     <exclusions>
         <exclusion>
             <groupId>xml-apis</groupId>
@@ -58,7 +58,7 @@ For Spring Boot projects you may also need to exclude conflicting dependencies:
 </dependency>
 ```
 
-**System requirements:** Java SE 1.8 or higher. For web projects: any Servlet container (Tomcat, Jetty, etc.). Spring Boot 3.x requires Java 17+.
+**System requirements:** Java SE 8+ for the desktop example. Match the Servlet API to the container (javax.servlet for Java EE or jakarta.servlet for Jakarta EE). The Jakarta EE viewer example targets Java 11. Spring Boot 3.x requires Java 17+.
 
 **Supported platforms:** Java SE (Swing desktop), Jakarta EE (Servlet/JSP), Spring Boot, JavaServer Faces (JSF), Jakarta Faces, Angular (with Java backend).
 
@@ -69,7 +69,18 @@ For Spring Boot projects you may also need to exclude conflicting dependencies:
 Set the license key in your code before using any Stimulsoft components:
 
 ```java
-com.stimulsoft.base.licenses.StiLicense.setKey("your-license-key-here");
+// 1. Key string
+String key = System.getenv("STIMULSOFT_LICENSE_KEY");
+if (key != null && !key.trim().isEmpty())
+    com.stimulsoft.base.licenses.StiLicense.setKey(key);
+
+// 2. License file (handle IOException)
+// com.stimulsoft.base.licenses.StiLicense.loadFromFile("license.key");
+
+// 3. Stream (handle IOException)
+// try (java.io.InputStream input = new java.io.FileInputStream("license.key")) {
+//     com.stimulsoft.base.licenses.StiLicense.loadFromStream(input);
+// }
 ```
 
 Place this call at application startup — for example, in your `main()` method for desktop applications, or in the JSP/Servlet initialization for web applications.
@@ -85,8 +96,13 @@ import com.stimulsoft.report.StiReport;
 import com.stimulsoft.report.StiSerializeManager;
 import java.io.File;
 
-StiReport report = StiSerializeManager.deserializeReport(new File("Reports/SimpleList.mrt"));
-report.render();
+public class Render {
+    public static void main(String[] args) throws Exception {
+        StiReport report = StiSerializeManager.deserializeReport(new File("Reports/SimpleList.mrt"));
+        report.render();
+        System.out.println(report.getRenderedPages().size());
+    }
+}
 ```
 
 You can also load from an `InputStream`:
@@ -129,7 +145,7 @@ report.getDictionary().getDatabases().add(xmlDatabase);
 
 ## 5. How do I connect a MySQL (JDBC) database to the report?
 
-Use `StiMySqlDatabase` with a JDBC connection string:
+Add MySQL Connector/J to the application classpath. Set the `FAQ_JDBC` environment variable to the connection string described below, using an account with read access to the sample `actor` table.
 
 ```java
 import com.stimulsoft.report.dictionary.databases.StiMySqlDatabase;
@@ -138,7 +154,7 @@ import com.stimulsoft.report.dictionary.StiDataColumnsCollection;
 
 StiMySqlDatabase db = new StiMySqlDatabase(
     "test", "test",
-    "url=jdbc:mysql://localhost:3306/sakila;user=root;password=mypassword;database=sakila"
+    System.getenv("FAQ_JDBC")
 );
 report.getDictionary().getDatabases().add(db);
 
@@ -156,6 +172,8 @@ The connection string format is: `url=jdbc:mysql://host:port/database;user=usern
 To retrieve column metadata automatically, use `StiMySqlAdapter` and `StiDataColumnsUtil`:
 
 ```java
+import com.stimulsoft.report.dictionary.databases.StiJDBCDatabase;
+import java.sql.Connection;
 import com.stimulsoft.report.dictionary.adapters.StiMySqlAdapter;
 import com.stimulsoft.report.utils.data.StiDataColumnsUtil;
 import com.stimulsoft.report.utils.data.StiTableFieldsRequest;
@@ -164,14 +182,12 @@ import com.stimulsoft.report.dictionary.StiDataColumn;
 
 StiMySqlAdapter adapter = new StiMySqlAdapter(db.getConnectionString());
 Class.forName(adapter.getDriverName());
-Connection con = com.stimulsoft.webdesigner.helper.StiDictionaryHelper.getConnection(
-    adapter.getJdbcParameters()
-);
-StiTableFieldsRequest fieldRequest = StiDataColumnsUtil.getFields(con, source.getQuery(), source);
-for (StiSqlField field : fieldRequest.getColumns()) {
-    source.getColumns().add(
-        new StiDataColumn(field.getName(), field.getName(), field.getSystemType())
-    );
+try (Connection con = StiJDBCDatabase.getConnection(adapter.getJdbcParameters())) {
+    StiTableFieldsRequest fields = StiDataColumnsUtil.getFields(con, source.getQuery(), source, db);
+    for (StiSqlField field : fields.getColumns()) {
+        source.getColumns().add(new StiDataColumn(
+            field.getName(), field.getName(), field.getSystemType()));
+    }
 }
 ```
 
@@ -184,6 +200,9 @@ For other JDBC databases, use `StiJDBCDatabase` / `StiSqlDatabase` with the appr
 You can build a report entirely in Java code by creating pages, bands, and components programmatically:
 
 ```java
+import com.stimulsoft.report.utils.data.*;
+import com.stimulsoft.report.dictionary.*;
+import com.stimulsoft.report.dictionary.dataSources.StiDataTableSource;
 import com.stimulsoft.report.StiReport;
 import com.stimulsoft.report.StiNameCreation;
 import com.stimulsoft.report.components.StiPage;
@@ -213,6 +232,25 @@ report.setDictionary(new StiDictionary(report));
 StiXmlDatabase xmlDatabase = new StiXmlDatabase("Demo", "Data/Demo.xsd", "Data/Demo.xml");
 report.getDictionary().getDatabases().add(xmlDatabase);
 
+String xsdPath = "Data/Demo.xsd";
+    try (java.io.InputStream schema = new java.io.FileInputStream(xsdPath)) {
+        StiXmlTableFieldsRequest tables = StiDataColumnsUtil
+            .parceXSDSchema(schema);
+        for (StiXmlTable table : tables.getTables()) {
+            StiDataTableSource tableSource = new StiDataTableSource(
+                "Demo." + table.getName(), table.getName(), table.getName());
+            tableSource.setColumns(new StiDataColumnsCollection());
+            for (StiSqlField field : table.getColumns()) {
+                StiDataColumn column = new StiDataColumn(
+                    field.getName(), field.getName(), field.getSystemType());
+                tableSource.getColumns().add(column);
+            }
+            tableSource.setDictionary(report.getDictionary());
+            report.getDictionary().getDataSources().add(tableSource);
+        }
+    } catch (Exception ex) {
+        throw new IllegalStateException("Cannot load the report schema", ex);
+    }
 // Create header band
 StiHeaderBand headerBand = new StiHeaderBand();
 headerBand.setHeight(0.5);
@@ -247,7 +285,7 @@ dataBand.getComponents().add(dataText);
 // dataImage.setDataColumn("Categories.Picture");
 // dataBand.getComponents().add(dataImage);
 
-report.Render();
+report.render();
 ```
 
 To display the report in a Swing desktop viewer:
@@ -273,7 +311,10 @@ viewerPanel.getStiViewModel().getEventDispatcher()
 You can create master-detail relationships by implementing custom `StiDatabase` classes and using `StiDataRelation`:
 
 ```java
+import com.stimulsoft.base.system.type.StiSystemType;
 import com.stimulsoft.report.dictionary.StiDataRelation;
+import com.stimulsoft.report.dictionary.StiDataColumnsCollection;
+import com.stimulsoft.report.dictionary.StiDataColumn;
 import com.stimulsoft.report.dictionary.dataSources.StiDataTableSource;
 
 // Add parent and child databases (custom StiDatabase subclasses)
@@ -284,13 +325,16 @@ report.getDictionary().getDatabases().add(new ChildDatabase());
 StiDataTableSource parentSource = new StiDataTableSource(
     "ParentDB.parent", "parent", "parent");
 parentSource.setDictionary(report.getDictionary());
-// Add columns...
+parentSource.setColumns(new StiDataColumnsCollection());
+parentSource.getColumns().add(new StiDataColumn("id", "id", StiSystemType.getSystemType("System.Int32")));
+parentSource.getColumns().add(new StiDataColumn("name", "name", StiSystemType.getSystemType("System.String")));
 report.getDictionary().getDataSources().add(parentSource);
 
 StiDataTableSource childSource = new StiDataTableSource(
     "ChildDB.child", "child", "child");
 childSource.setDictionary(report.getDictionary());
-// Add columns...
+childSource.setColumns(new StiDataColumnsCollection());
+childSource.getColumns().add(new StiDataColumn("parentid", "parentid", StiSystemType.getSystemType("System.Int32")));
 report.getDictionary().getDataSources().add(childSource);
 
 // Create relation
@@ -298,8 +342,8 @@ StiDataRelation relation = new StiDataRelation(
     "parentRelation",    // name
     parentSource,        // parent source
     childSource,         // child source
-    new String[] {"id"}, // parent columns
-    new String[] {"parentid"} // child columns
+    new java.util.ArrayList<>(java.util.Collections.singletonList("id")), // parent columns
+    new java.util.ArrayList<>(java.util.Collections.singletonList("parentid")) // child columns
 );
 report.getDictionary().getRelations().add(relation);
 ```
@@ -307,31 +351,44 @@ report.getDictionary().getRelations().add(relation);
 A custom `StiDatabase` subclass must override the `connect()` method to populate data:
 
 ```java
+import com.stimulsoft.base.exception.StiException;
+import com.stimulsoft.report.StiReport;
+import com.stimulsoft.report.dictionary.data.DataRow;
+import com.stimulsoft.report.dictionary.data.DataTable;
+import com.stimulsoft.report.dictionary.dataSources.StiDataStoreSource;
 import com.stimulsoft.report.dictionary.databases.StiDatabase;
-import com.stimulsoft.base.system.StiDataTable;
-import com.stimulsoft.base.system.StiDataRow;
 
 public class ParentDatabase extends StiDatabase {
+    public ParentDatabase() { super("ParentDB"); }
 
-    public ParentDatabase() {
-        super("ParentDB", "ParentDB");
+    public void connect(StiDataStoreSource source, Boolean fill) throws StiException {
+        DataTable table = source.createNewTable();
+        if (Boolean.TRUE.equals(fill)) {
+            DataRow row = table.createNewRow();
+            row.addCell("id", 1);
+            row.addCell("name", "Parent Record 1");
+        }
+        source.setDataTable(table);
     }
 
-    @Override
-    public void connect(StiDataStoreSource dataStoreSource, Boolean fillTable) {
-        StiDataTable dataTable = new StiDataTable("parent");
-        dataTable.getColumns().add(new DataColumn("id", Integer.class));
-        dataTable.getColumns().add(new DataColumn("name", String.class));
-
-        StiDataRow row = dataTable.newRow();
-        row.setValueByIndex(0, 1);
-        row.setValueByIndex(1, "Parent Record 1");
-        dataTable.getRows().add(row);
-
-        dataStoreSource.setDataTable(dataTable);
+    public void connect(StiDataStoreSource source) throws StiException {
+        connect(source, true);
     }
+
+    public void connect(StiDataStoreSource source, StiReport report) throws StiException {
+        connect(source, true);
+    }
+
+    public void connect(StiDataStoreSource source, Boolean fill, StiReport report)
+            throws StiException {
+        connect(source, fill);
+    }
+
+    public void disconnect() { }
 }
 ```
+
+Create `ChildDatabase.java` from this class. Rename the class and constructor to `ChildDatabase`, use `super("ChildDB")` and replace both `addCell` calls with `row.addCell("parentid", 1);`. The value must match the parent ID.
 
 ---
 
@@ -384,16 +441,18 @@ For desktop (Swing) applications, you can show a format-specific export dialog t
 import com.stimulsoft.report.StiExportManager;
 import com.stimulsoft.report.enums.StiExportFormat;
 import com.stimulsoft.viewer.controls.dialogs.StiFileSaveDialog;
-import com.stimulsoft.viewer.controls.dialogs.StiPdfExportDialog;
+import com.stimulsoft.viewer.form.export.StiPdfExportDialog;
+import com.stimulsoft.report.export.settings.StiPdfExportSettings;
 import javax.swing.JFileChooser;
 import java.io.FileOutputStream;
 
+javax.swing.JFrame parentFrame = null; // or use your application window
 StiReport report = getReport(); // your rendered report
 
 // Option 1: Use file save dialog with automatic format detection
 StiFileSaveDialog fileChooser = new StiFileSaveDialog(
     StiExportFormat.Pdf, report, report.getReportAlias());
-int result = fileChooser.showSaveDialog(parentComponent);
+int result = fileChooser.showSaveDialog(parentFrame);
 if (result == JFileChooser.APPROVE_OPTION) {
     FileOutputStream outputStream = new FileOutputStream(fileChooser.getFile());
     StiExportManager.exportPdf(report, outputStream);
@@ -401,11 +460,11 @@ if (result == JFileChooser.APPROVE_OPTION) {
 }
 
 // Option 2: Use export settings dialog for fine-tuning
-Object settings = StiPdfExportDialog.showDialog(parentFrame, report);
+Object settings = StiPdfExportDialog.showDialog(parentFrame, false, report.getRenderedPages().size());
 if (settings != null) {
     StiFileSaveDialog saveDialog = new StiFileSaveDialog(
         StiExportFormat.Pdf, report, report.getReportAlias());
-    if (saveDialog.showSaveDialog(parentComponent) == JFileChooser.APPROVE_OPTION) {
+    if (saveDialog.showSaveDialog(parentFrame) == JFileChooser.APPROVE_OPTION) {
         FileOutputStream outputStream = new FileOutputStream(saveDialog.getFile());
         StiExportManager.exportPdf(report, (StiPdfExportSettings) settings, outputStream);
         outputStream.close();
@@ -424,32 +483,29 @@ Use `StiPrintHelper` to print a rendered report. You can print with or without t
 ```java
 import com.stimulsoft.report.print.StiPrintHelper;
 import java.awt.print.PrinterJob;
-
-StiReport report = getReport(); // your rendered report
-
-// Print with print dialog
-PrinterJob printerJob = StiPrintHelper.preparePrinterJob(report.getRenderedPages());
-StiPrintHelper.printJob(printerJob, report, true); // true = show dialog
-
-// Print without print dialog (to a specific printer)
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
-import javax.print.attribute.AttributeSet;
-import javax.print.attribute.HashAttributeSet;
-import javax.print.attribute.standard.PrinterName;
 
-PrinterJob printerJob = StiPrintHelper.preparePrinterJob(report.getRenderedPages());
-AttributeSet attrSet = new HashAttributeSet();
-PrintService printService = selectedPrinter; // e.g. from PrintServiceLookup
-attrSet.add(new PrinterName(printService.getName(), null));
-PrintService[] services = PrintServiceLookup.lookupPrintServices(null, attrSet);
-printerJob.setPrintService(services[0]);
-StiPrintHelper.printJob(printerJob, report); // no dialog
+StiReport report = getReport(); // a rendered report
+PrinterJob job = PrinterJob.getPrinterJob();
+String printerName = System.getenv("REPORT_PRINTER");
+if (printerName == null || printerName.isEmpty()) {
+    StiPrintHelper.printJob(job, report, true);
+} else {
+    PrintService selected = java.util.Arrays.stream(
+        PrintServiceLookup.lookupPrintServices(null, null))
+        .filter(service -> service.getName().equals(printerName))
+        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown printer"));
+    job.setPrintService(selected);
+    StiPrintHelper.printJob(job, report, false);
+}
 ```
 
 To get a list of available printers:
 
 ```java
+import javax.print.PrintService;
+import javax.print.PrintServiceLookup;
 PrintService[] printers = PrintServiceLookup.lookupPrintServices(null, null);
 ```
 
@@ -760,8 +816,10 @@ The web designer requires implementing the `StiWebDesigerHandler` interface (or 
 <%
     final String reportPath = request.getSession().getServletContext()
         .getRealPath("/reports/Master-Detail.mrt");
-    final String savePath = request.getSession().getServletContext()
-        .getRealPath("/save/");
+    // Set REPORT_STORAGE to a private, writable directory for this single-user example.
+    final String savePath = System.getenv("REPORT_STORAGE");
+    if (savePath == null || savePath.trim().isEmpty())
+        throw new IllegalStateException("Configure REPORT_STORAGE");
 
     StiWebDesignerOptions options = new StiWebDesignerOptions();
     options.setTheme(StiWebDesignerTheme.Office2013DarkGrayBlue);
@@ -793,16 +851,14 @@ The web designer requires implementing the `StiWebDesigerHandler` interface (or 
         // Called when saving — implement your save logic
         public void onSaveReportTemplate(StiReport report,
                 StiRequestParams requestParams, HttpServletRequest request) {
-            try {
-                java.io.FileOutputStream fos = new java.io.FileOutputStream(
-                    savePath + requestParams.designer.fileName);
+            try (java.io.FileOutputStream fos = new java.io.FileOutputStream(
+                    new java.io.File(savePath, "Edited.mrt"))) {
                 if (requestParams.designer.password != null) {
                     StiSerializeManager.serializeReport(report, fos,
                         requestParams.designer.password);
                 } else {
                     StiSerializeManager.serializeReport(report, fos, true);
                 }
-                fos.close();
             } catch (Exception e) {
                 e.printStackTrace();
             }
@@ -821,15 +877,9 @@ For Jakarta EE, use `StiWebDesigerHandlerJk` and `<stiwebdesigner:stiwebdesigner
 
 ## 17. How do I integrate the Viewer and Designer with Spring Boot?
 
-**Step 1.** Add the Maven dependencies to `pom.xml`:
+**Step 1.** Keep the Spring Boot parent from your project. Define `stimulsoft.version` as shown in section 1 and add these dependencies to `pom.xml`:
 
 ```xml
-<parent>
-    <groupId>org.springframework.boot</groupId>
-    <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.2.3</version>
-</parent>
-
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -842,7 +892,7 @@ For Jakarta EE, use `StiWebDesigerHandlerJk` and `<stiwebdesigner:stiwebdesigner
     <dependency>
         <groupId>com.stimulsoft</groupId>
         <artifactId>stimulsoft-reports-libs</artifactId>
-        <version>2026.1.7</version>
+        <version>${stimulsoft.version}</version>
         <exclusions>
             <exclusion>
                 <groupId>xml-apis</groupId>
@@ -953,7 +1003,19 @@ public class StimulsoftController {
             public void onSaveReportTemplate(StiReport report,
                     StiRequestParams requestParams,
                     HttpServletRequest request) {
-                // Implement save logic
+                String folder = System.getenv("REPORT_STORAGE");
+                if (folder == null || folder.trim().isEmpty())
+                    throw new IllegalStateException("Configure REPORT_STORAGE");
+                java.io.File file = new java.io.File(folder, "Edited.mrt");
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+                    String password = requestParams.designer.password;
+                    if (password == null || password.isEmpty())
+                        StiSerializeManager.serializeReport(report, out, true);
+                    else
+                        StiSerializeManager.serializeReport(report, out, password);
+                } catch (Exception ex) {
+                    throw new IllegalStateException("Report save failed", ex);
+                }
             }
         };
 
@@ -964,7 +1026,9 @@ public class StimulsoftController {
 }
 ```
 
-**Step 4.** Create JSP views in `src/main/webapp/WEB-INF/jsp/`:
+Before starting the app, set `REPORT_STORAGE` to an existing private directory with write access. In this single-user example, Save replaces `Edited.mrt` and preserves the original. Require authentication and separate storage for each account in a deployed application.
+
+**Step 4.** Use a servlet deployment that supports JSP. Keep the report under `src/main/webapp/reports`. For the embedded Tomcat example run from the project directory with an exploded web root. Configure view resolution in `src/main/resources/application.properties` with `spring.mvc.view.prefix=/WEB-INF/jsp/` and `spring.mvc.view.suffix=.jsp`. Create the JSP views in `src/main/webapp/WEB-INF/jsp/`:
 
 `viewer.jsp`:
 ```jsp
@@ -1010,7 +1074,7 @@ public class StiWebViewerBean {
         if (report == null) {
             FacesContext facesContext = FacesContext.getCurrentInstance();
             HttpSession session = (HttpSession) facesContext
-                .getExternalContext().getSession(false);
+                .getExternalContext().getSession(true);
             String reportPath = session.getServletContext()
                 .getRealPath("/reports/Master-Detail.mrt");
             report = StiSerializeManager.deserializeReport(
@@ -1036,14 +1100,44 @@ public class StiWebViewerBean {
 
 ```java
 import jakarta.enterprise.context.SessionScoped;
-import jakarta.faces.context.FacesContext;
 import jakarta.inject.Named;
+import java.io.Serializable;
+import jakarta.faces.context.FacesContext;
 import jakarta.servlet.http.HttpSession;
+import com.stimulsoft.report.StiReport;
+import com.stimulsoft.report.StiSerializeManager;
+import com.stimulsoft.report.dictionary.databases.StiXmlDatabase;
+import com.stimulsoft.webviewer.StiWebViewerOptions;
 
 @Named("WebViewerBean")
 @SessionScoped
 public class StiWebViewerBean implements Serializable {
-    // Same logic, using jakarta.* imports
+    private transient StiReport report;
+
+
+    public StiReport getReport() throws Exception {
+        if (report == null) {
+            FacesContext facesContext = FacesContext.getCurrentInstance();
+            HttpSession session = (HttpSession) facesContext
+                .getExternalContext().getSession(true);
+            String reportPath = session.getServletContext()
+                .getRealPath("/reports/Master-Detail.mrt");
+            report = StiSerializeManager.deserializeReport(
+                new java.io.File(reportPath));
+            String xmlPath = session.getServletContext()
+                .getRealPath("/data/Demo.xml");
+            String xsdPath = session.getServletContext()
+                .getRealPath("/data/Demo.xsd");
+            report.getDictionary().getDatabases()
+                .add(new StiXmlDatabase("Demo", xsdPath, xmlPath));
+            report.render();
+        }
+        return report;
+    }
+
+    public StiWebViewerOptions getOptions() {
+        return new StiWebViewerOptions();
+    }
 }
 ```
 
@@ -1058,6 +1152,12 @@ For Angular frontend with a Java backend, create a servlet (or Spring Boot contr
 **Java EE Servlet approach:**
 
 ```java
+import java.io.File;
+import com.stimulsoft.report.StiReport;
+import com.stimulsoft.report.StiSerializeManager;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import com.stimulsoft.webviewer.StiAngularViewerHandler;
 import com.stimulsoft.webviewer.StiWebViewerOptions;
 import com.stimulsoft.webviewer.servlet.StiWebViewerActionServletHelper;
@@ -1066,6 +1166,7 @@ import com.stimulsoft.web.proxyee.StiHttpServletResponse;
 import com.stimulsoft.base.json.JSONObject;
 import com.stimulsoft.base.mail.StiMailProperties;
 
+@javax.servlet.annotation.WebServlet("/webviewer/*")
 public class StiAngularViewerActionServlet extends HttpServlet
         implements StiAngularViewerHandler {
 
@@ -1096,9 +1197,8 @@ public class StiAngularViewerActionServlet extends HttpServlet
     public StiReport getReport(StiHttpServletRequest request,
             StiHttpServletResponse response, JSONObject viewerProperties) {
         try {
-            String reportName = viewerProperties.getString("reportName");
             File reportFile = new File(request.getSession()
-                .getServletContext().getRealPath("reports/" + reportName));
+                .getServletContext().getRealPath("/reports/SimpleList.mrt"));
             StiReport report = StiSerializeManager
                 .deserializeReport(reportFile);
             report.render();
@@ -1119,6 +1219,19 @@ public class StiAngularViewerActionServlet extends HttpServlet
 **Spring Boot Controller approach:**
 
 ```java
+import java.io.File;
+import com.stimulsoft.report.StiReport;
+import com.stimulsoft.report.StiSerializeManager;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import com.stimulsoft.webviewer.StiAngularViewerHandler;
+import com.stimulsoft.webviewer.StiWebViewerOptions;
+import com.stimulsoft.webviewer.servlet.StiWebViewerActionServletHelper;
+import com.stimulsoft.web.proxyee.StiHttpServletRequest;
+import com.stimulsoft.web.proxyee.StiHttpServletResponse;
+import com.stimulsoft.base.json.JSONObject;
+import com.stimulsoft.base.mail.StiMailProperties;
+
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.core.io.ClassPathResource;
@@ -1136,11 +1249,9 @@ public class StiViewerController implements StiAngularViewerHandler {
 
     public StiReport getReport(StiHttpServletRequest request,
             StiHttpServletResponse response, JSONObject viewerProperties) {
-        try {
-            File reportFile = new ClassPathResource(
-                viewerProperties.getString("reportName")).getFile();
-            StiReport report = StiSerializeManager
-                .deserializeReport(reportFile);
+        try (java.io.InputStream input = new ClassPathResource(
+                "reports/SimpleList.mrt").getInputStream()) {
+            StiReport report = StiSerializeManager.deserializeReport(input);
             report.render();
             return report;
         } catch (Exception e) {
@@ -1148,11 +1259,21 @@ public class StiViewerController implements StiAngularViewerHandler {
         }
     }
 
-    // ... getOptions() and getMailProperties()
+    public StiWebViewerOptions getOptions(StiHttpServletRequest request,
+            StiHttpServletResponse response) {
+        StiWebViewerOptions options = new StiWebViewerOptions();
+        options.getAppearance().setScrollbarsMode(true);
+        return options;
+    }
+
+    public StiMailProperties getMailProperties(StiHttpServletRequest request,
+            StiHttpServletResponse response) {
+        return new StiMailProperties();
+    }
 }
 ```
 
-The Angular frontend communicates with these endpoints to load and interact with reports.
+Both handlers load a fixed template. Put it in `src/main/webapp/reports` for an exploded servlet deployment or `src/main/resources/reports` for Spring Boot. To offer a choice, map authorized report IDs to known resources on the server. Never resolve a path from client properties.
 
 ---
 
@@ -1250,19 +1371,23 @@ public void onNewReportTemplate(StiReport report, HttpServletRequest request) {
         .add(new StiXmlDatabase("Demo", xsdPath, xmlPath));
 
     // Parse XSD and create data sources automatically
-    StiXmlTableFieldsRequest tables = StiDataColumnsUtil
-        .parceXSDSchema(new FileInputStream(xsdPath));
-    for (StiXmlTable table : tables.getTables()) {
-        StiDataTableSource tableSource = new StiDataTableSource(
-            "Demo." + table.getName(), table.getName(), table.getName());
-        tableSource.setColumns(new StiDataColumnsCollection());
-        for (StiSqlField field : table.getColumns()) {
-            StiDataColumn column = new StiDataColumn(
-                field.getName(), field.getName(), field.getSystemType());
-            tableSource.getColumns().add(column);
+    try (java.io.InputStream schema = new java.io.FileInputStream(xsdPath)) {
+        StiXmlTableFieldsRequest tables = StiDataColumnsUtil
+            .parceXSDSchema(schema);
+        for (StiXmlTable table : tables.getTables()) {
+            StiDataTableSource tableSource = new StiDataTableSource(
+                "Demo." + table.getName(), table.getName(), table.getName());
+            tableSource.setColumns(new StiDataColumnsCollection());
+            for (StiSqlField field : table.getColumns()) {
+                StiDataColumn column = new StiDataColumn(
+                    field.getName(), field.getName(), field.getSystemType());
+                tableSource.getColumns().add(column);
+            }
+            tableSource.setDictionary(report.getDictionary());
+            report.getDictionary().getDataSources().add(tableSource);
         }
-        tableSource.setDictionary(report.getDictionary());
-        report.getDictionary().getDataSources().add(tableSource);
+    } catch (Exception ex) {
+        throw new IllegalStateException("Cannot load the report schema", ex);
     }
 }
 ```

@@ -37,10 +37,13 @@ Quick answers for developers integrating Stimulsoft Reports.PHP into PHP applica
 composer require stimulsoft/reports-php
 ```
 
-To update to the latest version:
+To update within the constraints in your project and check the resolved dependencies:
 ```bash
-composer update stimulsoft/reports-php
+composer update stimulsoft/reports-php --with-dependencies
+composer audit
 ```
+
+If Composer reports an advisory for `phpmailer/phpmailer`, check `composer why phpmailer/phpmailer` and review the allowed versions before deployment. Use a compatible release that resolves the advisory.
 
 **Manual installation:** Copy all product files to your PHP server directory via FTP or your hosting panel, then open in the browser:
 ```
@@ -62,25 +65,32 @@ Always activate **before** calling `$report->process()` or any other Stimulsoft 
 ```php
 use Stimulsoft\StiLicense;
 
-// From a key string
-StiLicense::setPrimaryKey('your license key...');
+// 1. Key string
+$key = getenv('STIMULSOFT_LICENSE_KEY');
+if ($key) StiLicense::setPrimaryKey($key);
 
-// From a .key file
-StiLicense::setPrimaryFile('license.key');
+// 2. License file
+// StiLicense::setPrimaryFile('license.key');
+
+// 3. Read a text stream containing the same key string
+// $stream = fopen('key.txt', 'rb');
+// if ($stream === false) throw new RuntimeException('Cannot open key file');
+// try { StiLicense::setPrimaryKey(trim(stream_get_contents($stream))); }
+// finally { fclose($stream); }
 ```
 
 **Option B — per-component activation:**
 ```php
-$report->license->setKey('your license key...');
-$report->license->setFile('license.key');
+// $report->license->setKey('your license key...');
+// $report->license->setFile('license.key');
 ```
 
 **Option C — from JavaScript (client-side):**
 ```html
 <script>
-    Stimulsoft.Base.StiLicense.loadFromString('your license key...');
+    // Stimulsoft.Base.StiLicense.loadFromString('your license key...');
     // or
-    Stimulsoft.Base.StiLicense.loadFromFile('license.key');
+    // Stimulsoft.Base.StiLicense.loadFromFile('license.key');
 </script>
 ```
 
@@ -260,8 +270,8 @@ $report->render();
 |----------|--------|
 | `StiExportFormat::Pdf` | PDF |
 | `StiExportFormat::Excel` | Excel 97-2003 |
-| `StiExportFormat::Excel2007` | Excel 2007+ (.xlsx) |
-| `StiExportFormat::Word2007` | Word 2007+ (.docx) |
+| `StiExportFormat::Excel` | Excel 2007+ (.xlsx) |
+| `StiExportFormat::Word` | Word 2007+ (.docx) |
 | `StiExportFormat::Html` | HTML |
 | `StiExportFormat::Csv` | CSV |
 | `StiExportFormat::Text` | Plain text |
@@ -302,9 +312,11 @@ $designer->printHtml(); // outputs a complete page with the designer
 
 ## 8. How do I save a report changed in the designer on the server?
 
-Use the `onSaveReport` event — it fires when the user clicks the Save button:
+Set `REPORT_STORAGE` to a private, writable directory outside the web root. This single-user example overwrites `Edited.mrt` when the user clicks Save. In production, authorize edits and isolate user files.
 
 ```php
+require_once 'vendor/autoload.php';
+use Stimulsoft\Report\StiReport;
 use Stimulsoft\Designer\StiDesigner;
 use Stimulsoft\Events\StiReportEventArgs;
 use Stimulsoft\StiResult;
@@ -313,19 +325,17 @@ $designer = new StiDesigner();
 $designer->javascript->relativePath = './';
 
 $designer->onSaveReport = function (StiReportEventArgs $args) {
-    // Get the file name (fallback to 'Report.mrt' if empty)
-    $fileName = strlen($args->fileName) > 0 ? $args->fileName : 'Report.mrt';
-    if (!str_ends_with($fileName, '.mrt'))
-        $fileName .= '.mrt';
-
-    // Save to the reports folder on the server
-    $path = "reports/$fileName";
-    $result = file_put_contents($path, $args->getReportJson());
+    // Single-user example: configure a writable directory outside the web root.
+    $folder = getenv('REPORT_STORAGE');
+    if (!$folder || !is_dir($folder))
+        return StiResult::getError('Report storage is unavailable.');
+    $path = $folder . DIRECTORY_SEPARATOR . 'Edited.mrt';
+    $result = file_put_contents($path, $args->getReportJson(), LOCK_EX);
 
     if ($result === false)
         return StiResult::getError('Failed to save the report file.');
 
-    return StiResult::getSuccess("Saved to '$path'.");
+    return StiResult::getSuccess('Saved Edited.mrt.');
 };
 
 $designer->process();
@@ -350,26 +360,12 @@ $viewer = new StiViewer();
 $viewer->javascript->relativePath = './';
 
 $viewer->onPrepareVariables = function (StiVariablesEventArgs $args) {
-    if (count($args->variables) > 0) {
-        // String variable
+    if (isset($args->variables['Name']))
         $args->variables['Name']->value = 'Maria';
-
-        // Date variable (ISO format)
+    if (isset($args->variables['BirthDay']))
         $args->variables['BirthDay']->value = '1982-03-20 00:00:00';
-
-        // Boolean variable
-        $args->variables['IsActive']->value = true;
-
-        // Range variable
-        $args->variables['DateRange']->value->from = '2024-01-01';
-        $args->variables['DateRange']->value->to   = '2024-12-31';
-
-        // List variable
-        $args->variables['StatusList']->value = ['Active', 'Pending'];
-
-        // Add a new variable not present in the template
-        $args->variables['NewVar'] = ['value' => 'injected value'];
-    }
+    if (isset($args->variables['Sex']))
+        $args->variables['Sex']->value = true;
 };
 
 $viewer->process();
@@ -433,8 +429,11 @@ $viewer->javascript->relativePath = './';
 $viewer->onBeginProcessData = function (StiDataEventArgs $args) {
 
     // Override connection string for a specific connection
-    if ($args->connection == 'MyConnectionName')
-        $args->connectionString = 'Server=localhost; Database=northwind; UserId=root; Pwd=secret;';
+    if ($args->connection == 'MyConnectionName') {
+        $connection = getenv('REPORT_DB_CONNECTION');
+        if (!$connection) throw new RuntimeException('Configure REPORT_DB_CONNECTION');
+        $args->connectionString = $connection;
+    }
 
     // Override the SQL query for a specific data source
     if ($args->dataSource == 'MyDataSource')
@@ -455,21 +454,18 @@ $viewer->printHtml();
 
 ## 12. How do I use parameters in SQL queries?
 
-Define parameters in the SQL query using `@ParameterName` syntax, then set their values in `onBeginProcessData`:
+Use parameters for values. Select table names from a fixed server-side list. Define parameters in the SQL query using `@ParameterName` syntax, then set their values in `onBeginProcessData`:
 
 ```php
 $viewer->onBeginProcessData = function (StiDataEventArgs $args) {
 
     // SQL in the template: SELECT * FROM Orders WHERE CustomerId = @CustomerId AND Date > @FromDate
-    if ($args->dataSource == 'OrdersDataSource') {
+    if ($args->dataSource == 'OrdersDataSource' &&
+        isset($args->parameters['CustomerId'], $args->parameters['FromDate'])) {
         $args->parameters['CustomerId']->value = 42;
         $args->parameters['FromDate']->value   = '2024-01-01';
     }
 
-    // Dynamic table name: SELECT * FROM @TableName
-    if ($args->dataSource == 'DynamicTable') {
-        $args->parameters['TableName']->value = 'Products';
-    }
 };
 ```
 
@@ -550,16 +546,14 @@ $viewer->options->email->defaultEmailAddress = 'recipient@example.com';
 $viewer->options->email->defaultEmailSubject = 'Monthly Report';
 ```
 
-**Custom toolbar button:**
-```php
-use Stimulsoft\Viewer\StiToolButton;
-
-$button = new StiToolButton();
-$button->caption    = 'My Action';
-$button->icon       = 'path/to/icon.png';
-$button->onClick    = 'myButtonClick'; // JavaScript function name
-
-$viewer->options->toolbar->buttons[] = $button;
+**Custom action beside the embedded viewer:** Place this HTML next to the viewer container in your page.
+```html
+<button type="button" id="viewerAction">My action</button>
+<script>
+document.getElementById("viewerAction").addEventListener("click", () => {
+    console.log("Viewer action");
+});
+</script>
 ```
 
 ---
@@ -590,7 +584,7 @@ $designer->options->localization = 'localization/de.xml';
 
 ## 17. How do I send a report by email?
 
-Enable the Send Email button and handle the `onEmailReport` event to configure SMTP on the server:
+Set `SMTP_HOST`, `SMTP_FROM`, `SMTP_USER` and `SMTP_PASSWORD` on the server. Authorize the sender and restrict recipients before enabling the Send Email button. The following handler configures SMTP:
 
 ```php
 use Stimulsoft\Events\StiEmailEventArgs;
@@ -603,17 +597,17 @@ $viewer->options->email->defaultEmailMessage          = 'Please find the report 
 
 $viewer->onEmailReport = function (StiEmailEventArgs $args) {
     // SMTP credentials stay on the server — never sent to the client
-    $args->settings->from     = 'noreply@mycompany.com';
-    $args->settings->host     = 'smtp.mycompany.com';
+    $args->settings->from     = getenv('SMTP_FROM');
+    $args->settings->host     = getenv('SMTP_HOST');
     $args->settings->port     = 587;
     $args->settings->secure   = 'tls';
-    $args->settings->login    = 'smtp_user';
-    $args->settings->password = 'smtp_password';
+    $args->settings->login    = getenv('SMTP_USER');
+    $args->settings->password = getenv('SMTP_PASSWORD');
 
     // Optional CC / BCC
     // $args->settings->cc[]  = 'manager@mycompany.com';
 
-    return StiResult::getSuccess('The email was sent successfully.');
+    // Configure the message here. Confirm delivery separately through your mail service.
 };
 ```
 
@@ -621,16 +615,16 @@ $viewer->onEmailReport = function (StiEmailEventArgs $args) {
 
 ## 18. How do I render and export a report on the server-side (Node.js)?
 
-Server-side mode uses Node.js to render reports entirely on the PHP server — no browser required. Useful for scheduled reports, batch exports, or APIs.
+Server-side mode uses Node.js to render reports entirely on the PHP server — the example runs in a PHP web request. Open the PHP page through your web server so the SDK can resolve the request URL.
 
-**Prerequisites:** Node.js must be installed on the server. See `Working with Report on the Server-Side/Configuring and Installing NodeJs.php` for setup instructions.
+**Prerequisites:** Install Node.js and the matching Stimulsoft npm package in the project root. Serve the handler with a web server that accepts concurrent requests. A single-worker server can block when Node.js calls back into PHP. Put Demo.xml and Demo.xsd in the data folder under the Node.js working directory. See `Working with Report on the Server-Side/Configuring and Installing NodeJs.php` for setup instructions.
 
 **Render on the server:**
 ```php
 use Stimulsoft\Report\Enums\StiEngineType;
 use Stimulsoft\Report\StiReport;
 
-chdir('../'); // set working directory to project root
+// Run this page from the project root.
 
 $report = new StiReport();
 $report->engine = StiEngineType::ServerNodeJS; // switch to server-side engine
@@ -649,13 +643,17 @@ if ($result) {
 }
 ```
 
-**Export on the server:**
+**Export on the server:** Use a separate PHP endpoint. Place the report under `reports` relative to this script.
 ```php
+require_once 'vendor/autoload.php';
 use Stimulsoft\Export\Enums\StiExportFormat;
+use Stimulsoft\Report\Enums\StiEngineType;
+use Stimulsoft\Report\StiReport;
 
+$report = new StiReport();
 $report->engine = StiEngineType::ServerNodeJS;
 $report->process();
-$report->loadFile('reports/SimpleList.mrt');
+$report->loadFile('reports/SimpleList.mrt', true);
 
 if ($report->render()) {
     $pdfData = $report->exportDocument(StiExportFormat::Pdf);
@@ -669,7 +667,7 @@ if ($report->render()) {
 }
 ```
 
-**Register data before server-side rendering:**
+**Register data before server-side rendering:** Assign the handler before calling `$report->process()` in the rendering example.
 ```php
 // Pass JavaScript code as a string — it runs inside Node.js
 $report->onBeforeRender = '

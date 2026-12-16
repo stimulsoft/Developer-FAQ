@@ -37,7 +37,7 @@ dotnet add package Stimulsoft.Reports.Wpf
 
 Or search for `Stimulsoft.Reports.Wpf` in the NuGet UI inside Visual Studio.
 
-**Supported frameworks:** .NET Framework 4.7.2, .NET 6.0, .NET 8.0
+**Windows targets:** .NET Framework 4.6.2 and 4.7.2, plus .NET 6, 8 and 10 for Windows. The minimum .NET Framework version is 4.6.2. For a new WPF application, target `net10.0-windows`.
 
 After installation add the using directives you need:
 ```csharp
@@ -50,18 +50,23 @@ using Stimulsoft.Base;
 
 ## 2. How to activate the license?
 
-Set the license key **before** any other Stimulsoft API call — typically in the constructor of your main window or in `App.xaml.cs`.
+Set `STIMULSOFT_LICENSE_KEY` in the process environment. Run this code once in the application startup handler before creating the first window. Leave the variable unset to run the trial.
 
 ```csharp
-// Option 1: key string directly in code
-Stimulsoft.Base.StiLicense.Key = "your-license-key-here";
+// 1. Key string
+var key = System.Environment.GetEnvironmentVariable("STIMULSOFT_LICENSE_KEY");
+if (!string.IsNullOrWhiteSpace(key))
+    Stimulsoft.Base.StiLicense.Key = key;
 
-// Option 2: load from a file
-Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
+// 2. License file
+// Stimulsoft.Base.StiLicense.LoadFromFile("license.key");
 
-// Option 3: load from a stream
-Stimulsoft.Base.StiLicense.LoadFromStream(stream);
+// 3. Stream
+// using (var stream = System.IO.File.OpenRead("license.key"))
+//     Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 ```
+
+Use only one method. Keep license files outside public directories. See your [Stimulsoft account](https://devs.stimulsoft.com/).
 
 ---
 
@@ -69,11 +74,24 @@ Stimulsoft.Base.StiLicense.LoadFromStream(stream);
 
 There are two approaches — a dialog window or an embedded viewer control.
 
-**Dialog window — `ShowWithWpf()`:**
+**Dialog window in a standalone WPF application**
+
+Run this entry point on the UI thread, with `Reports/SimpleList.mrt` relative to the working directory. The argument `true` keeps the standalone process alive until the dialog closes.
 ```csharp
-var report = new StiReport();
-report.Load(@"Reports\SimpleList.mrt");
-report.ShowWithWpf();
+using System;
+using Stimulsoft.Report;
+
+class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        var report = new StiReport();
+        report.Load(@"Reports\SimpleList.mrt");
+        report.CalculationMode = StiCalculationMode.Interpretation;
+        report.ShowWithWpf(true);
+    }
+}
 ```
 
 `ShowWithWpf()` automatically renders the report and opens it in a separate viewer window.
@@ -82,7 +100,8 @@ report.ShowWithWpf();
 
 Add the namespace to your window:
 ```xml
-<Window ...
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wpfViewer="schemas-stimulsoft-com:wpf-viewer">
 
     <wpfViewer:StiWpfViewerControl Name="StiWpfViewerControl1" />
@@ -120,7 +139,7 @@ data.ReadXmlSchema(@"Data\Demo.xsd");
 data.ReadXml(@"Data\Demo.xml");
 report.RegData("Demo", data);
 
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 **From JSON files:**
@@ -133,7 +152,7 @@ report.Dictionary.Databases.Clear();
 var dataSet = StiJsonToDataSetConverterV2.GetDataSetFromFile(@"Data\Demo.json");
 report.RegData("Demo", dataSet);
 
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 Call `report.Dictionary.Databases.Clear()` to remove connections defined in the template before registering your data.
@@ -195,20 +214,20 @@ footerText.Name = "FooterText";
 footerText.Brush = new StiSolidBrush(System.Drawing.Color.LightGreen);
 footerBand.Components.Add(footerText);
 
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 ---
 
 ## 6. How to access variables?
 
-Variables are defined in the report designer. Compile the report first, then set values from code:
+Variables are defined in the report designer. Load the template in interpretation mode, then set the values before opening the viewer:
 
 ```csharp
 var report = new StiReport();
 report.Load(@"Reports\Variables.mrt");
 
-report.Compile();
+report.CalculationMode = StiCalculationMode.Interpretation;
 
 report["Name"] = TextBoxName.Text;
 report["Surname"] = TextBoxSurname.Text;
@@ -216,7 +235,7 @@ report["Email"] = TextBoxEmail.Text;
 report["Address"] = TextBoxAddress.Text;
 report["Sex"] = RadioButtonMale.IsChecked.GetValueOrDefault();
 
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 Variable names are case-sensitive and must match the names defined in the report template.
@@ -249,8 +268,8 @@ if (dialog.ShowDialog() == true)
 | Format | Constant |
 |--------|----------|
 | PDF | `StiExportFormat.Pdf` |
-| Excel 2007+ | `StiExportFormat.Excel2007` |
-| Word 2007+ | `StiExportFormat.Word2007` |
+| Excel 2007+ | `StiExportFormat.Excel` |
+| Word 2007+ | `StiExportFormat.Word` |
 | PNG image | `StiExportFormat.ImagePng` |
 | Text | `StiExportFormat.Text` |
 
@@ -274,17 +293,19 @@ There are two approaches — a dialog window or an embedded designer control.
 
 **Dialog window — `DesignV2WithWpf()`:**
 ```csharp
-// Handle the save event
-StiWpfDesigner.SavingReport += (s, args) =>
+using Stimulsoft.Report.Design;
+using Stimulsoft.Report.WpfDesign;
+
+// Register once at application startup.
+StiWpfDesigner.SavingReport += (sender, args) =>
 {
-    args.Report.Save(args.Report.ReportFile);
+    if (args.EventSource == StiSaveEventSource.SaveAs) return;
+    var current = ((IStiDesignerBase)sender).Report;
+    current.Save("Edited.mrt");
+    args.Processed = true;
 };
 
-// New report
-var report = new StiReport();
-report.DesignV2WithWpf();
-
-// Or edit an existing template
+// Run this in the command that opens the designer.
 var report = new StiReport();
 report.Load(@"Reports\SimpleList.mrt");
 report.DesignV2WithWpf();
@@ -294,7 +315,8 @@ report.DesignV2WithWpf();
 
 Add the namespace to your window:
 ```xml
-<Window ...
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:WpfDesign="clr-namespace:Stimulsoft.Client.Designer;assembly=Stimulsoft.Client.Designer">
 
     <WpfDesign:StiDesignerControl Name="StiDesignerControl1" />
@@ -322,7 +344,7 @@ Load a localization XML file before opening the viewer or designer:
 StiOptions.Localization.Load(fileName);
 
 // Then open the viewer or designer
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 // or
 report.DesignV2WithWpf();
 ```
@@ -333,20 +355,22 @@ Stimulsoft provides localization files for many languages. Place localization XM
 
 ## 11. How to use business objects in a report?
 
+Use the model classes in the `Objects` folder of the [Using Business Objects in the Report sample](https://github.com/stimulsoft/Samples-Reports.WPF). Import `Using_Business_Objects_in_the_Report`. Keep the model types and the templates together. A compiled template can reference those types by their original namespace.
+
 **Register IEnumerable collections:**
 ```csharp
 var report = new StiReport();
-report.RegData("EmployeeIEnumerable", GetEmployees());
+report.RegData("EmployeeIEnumerable", CreateBusinessObjectsIEnumerable.GetEmployees());
 report.Load(@"Reports\BusinessObjects_IEnumerable.mrt");
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 **Register ITypedList collections:**
 ```csharp
 var report = new StiReport();
-report.RegData("EmployeeITypedList", GetEmployeesTypedList());
+report.RegData("EmployeeITypedList", CreateBusinessObjectsITypedList.GetEmployees());
 report.Load(@"Reports\BusinessObjects_ITypedList.mrt");
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 **Using LINQ queries:**
@@ -360,7 +384,7 @@ var query = from i in items
 var report = new StiReport();
 report.RegBusinessObject("MyData", "MyData", query);
 report.Load(@"Reports\LinqReport.mrt");
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 `RegData()` works with any `IEnumerable` or `ITypedList`. For LINQ results use `RegBusinessObject()`.
@@ -378,7 +402,7 @@ var report = new StiReport();
 report.Load(@"Reports\TwoSimpleLists.mrt");
 report.Dictionary.Databases.Clear();
 report.RegData("Demo", dataSet);
-report.ShowWithWpf();
+report.ShowWithWpf(true);
 ```
 
 `StiJsonToDataSetConverterV2` automatically converts a JSON file into a `DataSet` with typed columns, ready for use in any report.

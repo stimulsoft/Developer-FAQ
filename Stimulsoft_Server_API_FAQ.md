@@ -33,395 +33,288 @@ Install-Package Stimulsoft.Connect.API
 dotnet add package Stimulsoft.Connect.API
 ```
 
-**Supported framework:** .NET Framework 4.7.2
+**Client library targets:** Stimulsoft.Connect.API includes .NET Framework 4.7.2 and .NET 8 assemblies. The .NET 8 assemblies also work in .NET 10 applications. These targets describe the client library. For REST calls, use an HTTP client on your platform. The client library and the server host have separate requirements.
 
-After installation, add the following using directives:
-```csharp
-using Stimulsoft.Server.Connect;
-using Stimulsoft.Server.Objects;
-```
-
-For REST API usage without the .NET library, you only need `Newtonsoft.Json`:
-```powershell
-Install-Package Newtonsoft.Json
-```
+The C# examples use a .NET 10 console project with implicit usings enabled. The REST examples use the built-in HttpClient and System.Text.Json libraries. They do not require the Connect API or Newtonsoft.Json.
 
 ---
 
 ## 2. How to connect and log in to the Server?
 
-Use `StiServerConnection` from the .NET Connect API:
+Pass your server address and port (for example, `localhost:40010` for a local test instance). Supply credentials at runtime. Use a supervisor account only for operations that require it, such as listing all workspaces.
 
 ```csharp
 using Stimulsoft.Server.Connect;
+using Stimulsoft.Server.Objects;
 
-var serverAddress = "localhost:17764";
-var connection = new StiServerConnection(serverAddress);
-
-// Log in
-connection.Accounts.Users.Login("user@name.com", "password");
-
-// Check if user is Supervisor
-if (connection.Accounts.Roles.Current.IsSupervisor)
+static async Task<string[]> ListWorkspacesAsync(
+    string serverAddress, string userName, string password)
 {
-    // Supervisor has access to all workspaces
+    var connection = new StiServerConnection(serverAddress);
+    await connection.Accounts.Users.LoginAsync(userName, password);
+    try
+    {
+        if (!connection.Accounts.Roles.Current.IsSupervisor)
+            throw new UnauthorizedAccessException("Supervisor access is required.");
+        var workspaces = await connection.Accounts.Workspaces.FetchAllAsync();
+        return workspaces.Select(w => w.Name).ToArray();
+    }
+    finally
+    {
+        await connection.Accounts.Users.LogoutAsync();
+    }
 }
-
-// Do work...
-
-// Log out
-connection.Accounts.Users.Logout();
 ```
-
-The Supervisor role is required to access workspaces, manage users and roles across the Server.
 
 ---
 
 ## 3. How to connect via REST API?
 
-All REST API requests go to `http://{ServerAddress}/1/{endpoint}`. Authentication uses custom HTTP headers.
+Save the helper as `ServerApi.cs`. Pass only application-defined relative routes to it. Keep the trailing slash on the trusted HTTPS base address. Reuse the HttpClient and set authentication headers on individual requests. A successful HTTP status alone does not guarantee success. Check ResultSuccess on the response and each nested command.
 
-**Log in and get a session key:**
 ```csharp
-var url = "http://localhost:17764/1/login";
+using System.Net.Http.Json;
+using System.Text.Json;
 
-var request = WebRequest.Create(url);
-request.Method = "GET";
-request.Headers.Add("x-sti-UserName", "user@name.com");
-request.Headers.Add("x-sti-Password", "password");
+sealed class ServerApi(HttpClient client)
+{
+    public async Task<JsonElement> SendAsync(HttpMethod method, string path,
+        string? sessionKey = null, object? body = null,
+        string? destination = null, string? userName = null, string? password = null,
+        CancellationToken token = default)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (path == "login")
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(userName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(password);
+            request.Headers.Add("x-sti-UserName", userName);
+            request.Headers.Add("x-sti-Password", password);
+        }
+        else
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(sessionKey);
+            request.Headers.Add("x-sti-SessionKey", sessionKey);
+        }
+        if (destination != null)
+            request.Headers.Add("x-sti-DestinationItemKey", destination);
+        if (body != null) request.Content = new StringContent(JsonSerializer.Serialize(body),
+            System.Text.Encoding.UTF8, "application/json");
 
-var response = GetResponseJson(request);
-var sessionKey = response.Value<string>("ResultSessionKey");
+        using var response = await client.SendAsync(request, token);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<JsonElement>(token);
+        Check(result);
+        foreach (var command in Commands(result)) Check(command);
+        return result;
+    }
+
+    static void Check(JsonElement result)
+    {
+        if (!result.GetProperty("ResultSuccess").GetBoolean())
+            throw new InvalidOperationException(result.GetProperty("ResultNotice").GetProperty("Ident").GetString());
+    }
+
+    static IEnumerable<JsonElement> Commands(JsonElement result) =>
+        result.TryGetProperty("ResultCommands", out var commands)
+            ? commands.EnumerateArray().ToArray() : new[] { result };
+
+    public static string ItemKey(JsonElement result) =>
+        Commands(result).Single(c => c.TryGetProperty("ResultItems", out _))
+            .GetProperty("ResultItems")[0].GetProperty("Key").GetString()!;
+}
 ```
 
-**Use the session key in subsequent requests:**
+In `Program.cs`, replace the example host, provide STI_USER and STI_PASSWORD through your runtime configuration and run the following code. Keep the session key private.
+
 ```csharp
-request.Headers.Add("x-sti-SessionKey", sessionKey);
+using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+{
+    BaseAddress = new Uri("https://reports.example.com/1/")
+};
+var api = new ServerApi(http);
+var login = await api.SendAsync(HttpMethod.Get, "login",
+    userName: Environment.GetEnvironmentVariable("STI_USER"),
+    password: Environment.GetEnvironmentVariable("STI_PASSWORD"));
+var sessionKey = login.GetProperty("ResultSessionKey").GetString()!;
+try
+{
+    var current = await api.SendAsync(HttpMethod.Get, "users/current", sessionKey);
+    Console.WriteLine(current.GetProperty("ResultUser").GetProperty("UserName"));
+    // Insert the operations from questions 4–7 here.
+}
+finally
+{
+    await api.SendAsync(HttpMethod.Delete, "logout", sessionKey);
+}
 ```
-
-**Log out:**
-```csharp
-var logOutRequest = WebRequest.Create("http://localhost:17764/1/logout");
-logOutRequest.Method = "DELETE";
-logOutRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-logOutRequest.GetResponse();
-```
-
-**Key REST API headers:**
-
-| Header | Description |
-|--------|-------------|
-| `x-sti-UserName` | Username for login |
-| `x-sti-Password` | Password for login |
-| `x-sti-SessionKey` | Session key for authenticated requests |
-| `x-sti-DestinationItemKey` | Destination item key for export/run operations |
-| `x-sti-VersionKey` | Version key for chunked file uploads |
 
 ---
 
 ## 4. How to get a list of all workspaces?
 
-**Using .NET Connect API:**
+For the .NET SDK, call `ListWorkspacesAsync` from question 2. For REST, run the following inside the try block in question 3 with a supervisor session.
+
 ```csharp
-var connection = new StiServerConnection(serverAddress);
-connection.Accounts.Users.Login(username, password);
-
-var workspaceNames = connection.Accounts.Workspaces.FetchAll()
-    .Select(workspace => workspace.Name);
-
-connection.Accounts.Users.Logout();
+var list = await api.SendAsync(HttpMethod.Get, "workspaces", sessionKey);
+foreach (var workspace in list.GetProperty("ResultWorkspaces").EnumerateArray())
+    Console.WriteLine(workspace.GetProperty("Name"));
 ```
-
-**Using REST API:**
-```csharp
-var request = WebRequest.Create("http://localhost:17764/1/workspaces");
-request.Method = "GET";
-request.Headers.Add("x-sti-SessionKey", sessionKey);
-
-var response = GetResponseJson(request);
-var workspaceNames = response
-    .Value<JArray>("ResultWorkspaces")
-    .Cast<JObject>()
-    .Select(w => w.Value<string>("Name"));
-```
-
-Only a user with the Supervisor role can access the list of all workspaces.
 
 ---
 
 ## 5. How to run a report and export to PDF?
 
-**Step 1 — Create a destination file item:**
+Use a report template key from your workspace. This creates a destination file and starts a background task. Continue with question 6 before reading the file.
+
 ```csharp
-var createRequest = WebRequest.Create("http://localhost:17764/1/files");
-createRequest.Method = "POST";
-createRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-
-var body = new JObject
-{
-    new JProperty("Ident", "FileItem"),
-    new JProperty("Name", "ReportExportedToPdf"),
-    new JProperty("Description", "Export to PDF"),
-    new JProperty("FileType", "Pdf")
-};
-// Write body to request stream...
-
-var response = GetResponseJson(createRequest);
-var pdfFileItemKey = response
-    .Value<JArray>("ResultCommands")
-    .Where(c => c.Value<string>("Ident") == "ItemSave").Single()
-    .Value<JArray>("ResultItems").Single()
-    .Value<string>("Key");
-```
-
-**Step 2 — Run the report template into the destination:**
-```csharp
-var reportTemplateKey = "your-report-template-key";
-var runUrl = $"http://localhost:17764/1/reporttemplates/{reportTemplateKey}/run";
-
-var runRequest = WebRequest.Create(runUrl);
-runRequest.Method = "PUT";
-runRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-runRequest.Headers.Add("x-sti-DestinationItemKey", pdfFileItemKey);
-
-var exportBody = new JObject
-{
-    new JProperty("FileItemName", "ExportToPDF"),
-    new JProperty("ExportSet", new JObject
-    {
-        new JProperty("Ident", "Pdf"),
-        new JProperty("PageRange", new JObject { }),
-        new JProperty("EmbeddedFonts", "false"),
-        new JProperty("DitheringType", "None"),
-        new JProperty("PdfACompliance", "false")
-    })
-};
-// Write body to request stream...
+var templateKey = "REPLACE_WITH_TEMPLATE_KEY";
+var file = await api.SendAsync(HttpMethod.Post, "files", sessionKey,
+    new { Ident = "FileItem", Name = "Report.pdf", FileType = "Pdf" });
+var pdfKey = ServerApi.ItemKey(file);
+var started = await api.SendAsync(HttpMethod.Put,
+    $"reporttemplates/{Uri.EscapeDataString(templateKey)}/run", sessionKey,
+    new { FileItemName = "Report.pdf", ExportSet = new { Ident = "Pdf", PageRange = "All" } },
+    destination: pdfKey);
+var taskKey = started.GetProperty("ResultTaskKey").GetString()!;
 ```
 
 ---
 
 ## 6. How to check the status of a long task?
 
-After starting an export or other long operation, the response contains `ResultTaskKey`. Use it to check progress:
+Place this after the export request. The timeout stops polling on the client. It does not cancel the server task.
 
 ```csharp
-var taskKey = exportResponse.Value<string>("ResultTaskKey");
-
-var statusRequest = WebRequest.Create($"http://localhost:17764/1/task/{taskKey}");
-statusRequest.Method = "GET";
-statusRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-
-var statusResponse = GetResponseJson(statusRequest);
-var taskStatus = statusResponse.Value<JObject>("ResultStatus");
-
-// Available status properties:
-var isWaiting   = taskStatus.Value<bool>("IsWaiting");
-var isRunning   = taskStatus.Value<bool>("IsRunning");
-var isProcessed = taskStatus.Value<bool>("IsProcessed");
-var isFinished  = taskStatus.Value<bool>("IsFinished");
-var isStopped   = taskStatus.Value<bool>("IsStopped");
-var isError     = taskStatus.Value<bool>("IsError");
-var created     = taskStatus.Value<DateTime>("Created");
-var started     = taskStatus.Value<DateTime>("Started");
+using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+while (true)
+{
+    var task = await api.SendAsync(HttpMethod.Get,
+        $"task/{Uri.EscapeDataString(taskKey)}", sessionKey, token: timeout.Token);
+    var status = task.GetProperty("ResultStatus");
+    if (status.GetProperty("IsError").GetBoolean() || status.GetProperty("IsStopped").GetBoolean())
+        throw new InvalidOperationException("Export failed or stopped.");
+    if (status.GetProperty("IsFinished").GetBoolean()) break;
+    await Task.Delay(1000, timeout.Token);
+}
+Console.WriteLine($"PDF ready: {pdfKey}");
 ```
-
-Poll `GET /1/task/{taskKey}` periodically until `IsFinished` or `IsError` is `true`.
 
 ---
 
 ## 7. How to upload a report template to the Server?
 
-The REST API limits uploads to 90 KB per request. Split large files into chunks.
+For a small, trusted template within your server request size limit, upload the entire file in one request. Base64 increases the request size. Place this snippet before question 5 and use `var templateKey = uploadedKey;` there. For larger templates, use the SDK file upload method shown below.
 
-**First request — create the item with the first chunk:**
 ```csharp
-var createRequest = WebRequest.Create("http://localhost:17764/1/files");
-createRequest.Method = "POST";
-createRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-
-var body = new JObject
-{
-    new JProperty("Ident", "ReportTemplateItem"),
-    new JProperty("Name", "MyReport"),
-    new JProperty("Description", "My report template"),
-    new JProperty("Resource", Convert.ToBase64String(firstChunkBytes))
-};
-// Write body to request stream...
-
-var response = GetResponseJson(createRequest);
-var fileKey = response.Value<JArray>("ResultCommands")[0]
-    .Value<JArray>("ResultItems")[0].Value<string>("Key");
-var versionKey = response.Value<JArray>("ResultCommands")[1]
-    .Value<string>("ResultVersionKey");
+var bytes = await File.ReadAllBytesAsync("Report.mrt");
+var uploaded = await api.SendAsync(HttpMethod.Post, "files", sessionKey,
+    new { Ident = "ReportTemplateItem", Name = "MyReport",
+          Resource = Convert.ToBase64String(bytes) });
+var uploadedKey = ServerApi.ItemKey(uploaded);
 ```
 
-**Subsequent requests — append remaining chunks:**
+Inside an authenticated SDK session from question 2, use the following alternative.
+
 ```csharp
-var appendRequest = WebRequest.Create($"http://localhost:17764/1/files/{fileKey}");
-appendRequest.Method = "PUT";
-appendRequest.Headers.Add("x-sti-SessionKey", sessionKey);
-appendRequest.Headers.Add("x-sti-VersionKey", versionKey);
-
-var appendBody = new JObject
-{
-    new JProperty("Resource", Convert.ToBase64String(nextChunkBytes))
-};
-// Write body to request stream...
-
-var appendResponse = GetResponseJson(appendRequest);
-versionKey = appendResponse.Value<JArray>("ResultCommands")[0]
-    .Value<string>("ResultVersionKey");
+var item = connection.Items.Root.NewReportTemplate("MyReport");
+await item.SaveAsync();
+await item.UploadFromFileAsync("Report.mrt");
 ```
-
-Each chunk response returns a new `ResultVersionKey` that must be passed in the next request.
 
 ---
 
 ## 8. How to copy a report template to other workspaces?
 
-Only a user within a workspace can save items there. The pattern is: create a temporary user in each target workspace, log in as that user, upload the template, then clean up.
+Use two authenticated SDK connections with read permission in the source workspace and create and upload permissions in the destination. Call this method for each authorized destination. Log out of both sessions in finally blocks. The template file does not include separately stored server items.
 
-**Using .NET Connect API:**
 ```csharp
-var connection = new StiServerConnection(serverAddress);
-connection.Accounts.Users.Login(username, password);
-
-// Get source template
-var sourceItem = (StiReportTemplateItem)connection.Items.GetByKey(templateKey);
-var sourceBytes = sourceItem.DownloadToArray();
-
-var sourceWorkspace = connection.Accounts.Workspaces.Current;
-
-var targetWorkspaces = connection.Accounts.Workspaces.FetchAll()
-    .Where(w => w.Key != sourceWorkspace.Key);
-
-foreach (var targetWorkspace in targetWorkspaces)
+static void CopyTemplate(StiServerConnection source, StiServerConnection target,
+    string templateKey)
 {
-    // Create role with ReportTemplate permissions
-    var role = connection.Accounts.Roles.New("CopierRole", new StiCommandPermissions
-    {
-        ItemReportTemplates = StiPermissions.Create | StiPermissions.Modify
-    });
-    role.WorkspaceKey = targetWorkspace.Key;
-    role.Save();
-
-    // Create temporary user
-    var tempUser = connection.Accounts.Users.NewUser(tempUserName, tempPassword);
-    tempUser.WorkspaceKey = targetWorkspace.Key;
-    tempUser.RoleKey = role.Key;
-    tempUser.Save();
-
-    // Log in as temporary user and upload
-    var tempConnection = new StiServerConnection(serverAddress);
-    tempConnection.Login(tempUserName, tempPassword);
-
-    var copy = tempConnection.Items.Root.NewReportTemplate("Copy of Template",
-        StiItemContentType.Report);
+    if (source.Accounts.Workspaces.Current.Key == target.Accounts.Workspaces.Current.Key)
+        throw new ArgumentException("Choose a different target workspace.");
+    if (source.Items.GetByKey(templateKey) is not StiReportTemplateItem template)
+        throw new InvalidOperationException("Report template not found.");
+    var bytes = template.DownloadToArray();
+    var copy = target.Items.Root.NewReportTemplate("Copy of template");
     copy.Save();
-    copy.UploadFromArray(sourceBytes);
-
-    // Clean up
-    tempConnection.Logout();
-    connection.Accounts.Users.DeleteByKey(tempUser.Key);
-    connection.Accounts.Roles.DeleteByKey(role.Key);
+    copy.UploadFromArray(bytes);
 }
-
-connection.Accounts.Users.Logout();
 ```
-
-The same operation can be done via REST API — see the full sample in the repository.
 
 ---
 
 ## 9. How to share a report snapshot via public URL?
 
-From JavaScript, run a report to a snapshot, share it publicly, then get the URL:
+This operation makes the snapshot accessible to anyone with the link. Use it only for content approved for public access. Use the helpers from question 10 and call `await withSession(userName, password, key => shareSnapshot(key, reportKey))` from an async event handler. Verify the expiration policy on your server before distributing a link.
 
 ```javascript
-// 1. Create snapshot
-var req = new XMLHttpRequest();
-req.open('POST', 'http://localhost:40010/1/reportsnapshots', false);
-req.setRequestHeader("x-sti-SessionKey", sessionKey);
-
-var expiresDate = new Date(new Date().getTime() + 5 * 60000);
-var body = {
-    'Ident': 'ReportSnapshotItem',
-    'Name': 'Snapshot001',
-    'Description': '',
-    'Expires': expiresDate
-};
-req.send(JSON.stringify(body));
-var snapshotKey = JSON.parse(req.responseText).ResultItems[0].Key;
-
-// 2. Run report template to snapshot
-var runReq = new XMLHttpRequest();
-runReq.open('PUT', 'http://localhost:40010/1/reporttemplates/' + reportKey + '/run', false);
-runReq.setRequestHeader("x-sti-SessionKey", sessionKey);
-runReq.setRequestHeader("x-sti-DestinationItemKey", snapshotKey);
-runReq.send();
-
-// 3. Share snapshot publicly
-var shareReq = new XMLHttpRequest();
-shareReq.open('PUT', 'http://localhost:40010/1/items/' + snapshotKey + '/share', false);
-shareReq.setRequestHeader("x-sti-SessionKey", sessionKey);
-shareReq.send(JSON.stringify({
-    'ShareLevel': 'Public',
-    'ShareExpires': expiresDate
-}));
-
-// 4. Get the share URL
-var urlReq = new XMLHttpRequest();
-urlReq.open('GET', 'http://localhost:40010/1/items/' + snapshotKey + '/share', false);
-urlReq.setRequestHeader("x-sti-SessionKey", sessionKey);
-urlReq.send();
-
-var shareUrl = JSON.parse(urlReq.responseText).ResultUrl;
-location.href = shareUrl;
+async function shareSnapshot(key, reportKey) {
+    const created = await request("POST", "reportsnapshots", key,
+        { Ident: "ReportSnapshotItem", Name: "Preview" });
+    const snapshotKey = created.ResultItems[0].Key;
+    const run = await request("PUT", "reporttemplates/" + encodeURIComponent(reportKey) + "/run",
+        key, undefined, { "x-sti-DestinationItemKey": snapshotKey });
+    if (run.ResultTaskKey) {
+        for (let i = 0; i < 60; i++) {
+            const task = await request("GET", "task/" + encodeURIComponent(run.ResultTaskKey), key);
+            const status = task.ResultStatus;
+            if (status.IsError || status.IsStopped) throw new Error("Rendering failed");
+            if (status.IsFinished) break;
+            if (i === 59) throw new Error("Rendering timed out");
+            await new Promise(resolve => setTimeout(resolve, 1000));
+        }
+    }
+    const path = "items/" + encodeURIComponent(snapshotKey) + "/share";
+    await request("PUT", path, key, {
+        ShareLevel: "Public", ShareExpires: new Date(Date.now() + 300000).toISOString()
+    });
+    return (await request("GET", path, key)).ResultUrl;
+}
 ```
 
 ---
 
 ## 10. How to use the Server API from JavaScript?
 
-Use `XMLHttpRequest` to call the REST API directly from a browser:
+Serve the page from the same HTTPS origin as the server. Pass credentials from user input, never from hardcoded browser code. For example, call `await withSession(userName, password, key => request("GET", "users/current", key))` in an async handler.
 
-**Log in:**
 ```javascript
-function Connect() {
-    var req = new XMLHttpRequest();
-    req.open('GET', 'http://localhost:40010/1/login', false);
-    req.setRequestHeader("x-sti-UserName", "user@name.com");
-    req.setRequestHeader("x-sti-Password", "password");
-    req.send();
-
-    var data = JSON.parse(req.responseText);
-    return data.ResultSessionKey;
+async function request(method, path, sessionKey, body, extraHeaders = {}) {
+    const headers = { ...extraHeaders };
+    if (sessionKey) headers["x-sti-SessionKey"] = sessionKey;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch("/1/" + path, {
+        method, headers, body: JSON.stringify(body), cache: "no-store", redirect: "error"
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json();
+    if (result.ResultSuccess !== true ||
+        result.ResultCommands?.some(command => command.ResultSuccess !== true))
+        throw new Error("Server operation failed");
+    return result;
 }
-```
 
-**Create a report snapshot:**
-```javascript
-var sessionKey = Connect();
-
-var req = new XMLHttpRequest();
-req.open('POST', 'http://localhost:40010/1/reportsnapshots', false);
-req.setRequestHeader("x-sti-SessionKey", sessionKey);
-
-var body = {
-    'Ident': 'ReportSnapshotItem',
-    'Name': 'MySnapshot',
-    'Description': ''
-};
-req.send(JSON.stringify(body));
-var result = JSON.parse(req.responseText);
+async function withSession(userName, password, operation) {
+    const login = await request("GET", "login", null, undefined, {
+        "x-sti-UserName": userName, "x-sti-Password": password
+    });
+    const key = login.ResultSessionKey;
+    if (!key) throw new Error("Missing session key");
+    try {
+        return await operation(key);
+    } finally {
+        await request("DELETE", "logout", key);
+    }
+}
 ```
 
 **Key REST API endpoints:**
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/1/login` | Log in (headers: UserName, Password) |
+| `GET` | `/1/login` | Log in (headers: x-sti-UserName, x-sti-Password) |
 | `DELETE` | `/1/logout` | Log out |
 | `GET` | `/1/workspaces` | Get all workspaces |
 | `POST` | `/1/files` | Create a file/report item |
